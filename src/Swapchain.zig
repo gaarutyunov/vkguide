@@ -102,6 +102,7 @@ pub fn deinit(self: Self, gpa: std.mem.Allocator, device: Device) void {
     for (self.views) |view| {
         device.proxy.destroyImageView(view, null);
     }
+    gpa.free(self.views);
     gpa.free(self.images);
     device.proxy.destroySwapchainKHR(self.swapchain, null);
 }

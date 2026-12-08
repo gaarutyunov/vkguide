@@ -28,9 +28,7 @@ fn getGlfwInstanceProcAddr(
 }
 
 pub fn main(init: std.process.Init) !void {
-    var arena: std.heap.ArenaAllocator = .init(init.gpa);
-    defer arena.deinit();
-    const gpa = arena.allocator();
+    const gpa = init.gpa;
 
     const init_success = c.glfwInit();
     if (init_success == c.GLFW_FALSE) return error.GlfwInitFailed;

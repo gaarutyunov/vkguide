@@ -111,6 +111,8 @@ pub fn deinit(self: Self, gpa: std.mem.Allocator) !void {
         self.device.proxy.destroySemaphore(data.render_semaphor, null);
     }
 
+    gpa.free(self.frames);
+
     self.swapchain.deinit(gpa, self.device);
     self.device.deinit(gpa);
     self.instance.deinit(gpa);
