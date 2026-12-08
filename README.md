@@ -1,0 +1,11 @@
+# Vulkan Guide in Zig
+
+Implementation of the [Vulkan Guide](vkguide.dev) in Zig.
+
+## References
+
+- [Vulkan Guide](vkguide.dev)
+- [Vulkan Tutorial](vulkan-tutorial.com)
+- [Vulkan Examples](https://github.com/SaschaWillems/Vulkan)
+- [vulkan-zig](https://github.com/Snektron/vulkan-zig)
+
