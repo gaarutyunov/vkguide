@@ -1,9 +1,6 @@
 const std = @import("std");
 const vk = @import("vulkan");
 const c = @import("c");
-const Device = @import("Device.zig");
-const Instance = @import("Instance.zig");
-const Swapchain = @import("Swapchain.zig");
 const Renderer = @import("Renderer.zig");
 
 const required_layer_names: [1][*c]const u8 = .{"VK_LAYER_KHRONOS_validation"};
