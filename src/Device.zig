@@ -2,6 +2,7 @@ const std = @import("std");
 const c = @import("c");
 const vk = @import("vulkan");
 const Instance = @import("Instance.zig");
+const Queue = @import("Queue.zig");
 
 const Self = @This();
 
@@ -9,11 +10,6 @@ pub const Options = struct {
     gpa: std.mem.Allocator,
     instance: Instance,
     required_device_extensions: [][*c]const u8,
-};
-
-const Queue = struct {
-    family: u32,
-    handle: vk.Queue,
 };
 
 proxy: vk.DeviceProxy = undefined,
@@ -44,20 +40,14 @@ pub fn init(options: Options) !Self {
         options.instance.proxy.wrapper.dispatch.vkGetDeviceProcAddr.?,
     );
     self.proxy = vk.DeviceProxy.init(device, vkd);
-    self.graphics_queue = .{
+    self.graphics_queue = .init(.{
         .family = candidate.queues.graphics_family,
-        .handle = self.proxy.getDeviceQueue(
-            candidate.queues.graphics_family,
-            0,
-        ),
-    };
-    self.present_queue = .{
+        .device = self.proxy,
+    });
+    self.present_queue = .init(.{
         .family = candidate.queues.present_family,
-        .handle = self.proxy.getDeviceQueue(
-            candidate.queues.present_family,
-            0,
-        ),
-    };
+        .device = self.proxy,
+    });
 
     return self;
 }

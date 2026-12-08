@@ -3,6 +3,7 @@ const c = @import("c");
 const vk = @import("vulkan");
 const Instance = @import("Instance.zig");
 const Device = @import("Device.zig");
+const Image = @import("Image.zig");
 
 const Self = @This();
 
@@ -14,6 +15,7 @@ pub const Options = struct {
 };
 
 swapchain: vk.SwapchainKHR = undefined,
+extent: vk.Extent2D = undefined,
 images: []vk.Image = undefined,
 views: []vk.ImageView = undefined,
 
@@ -36,6 +38,7 @@ pub fn init(options: Options) !Self {
     const extent = try chooseExtent(caps, options.actual_extent);
 
     if (extent.height == 0 or extent.width == 0) return error.InvalidExtent;
+    self.extent = extent;
 
     const image_count = @min(caps.max_image_count, caps.min_image_count + 1);
 
