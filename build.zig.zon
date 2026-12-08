@@ -1,0 +1,17 @@
+.{
+    .name = .vkguide,
+    .version = "0.0.1",
+    .dependencies = .{
+        .vulkan = .{
+            .url = "git+https://github.com/Snektron/vulkan-zig#06d1b530972722ef805fc13dcfdcb75a36f94410",
+            .hash = "vulkan-0.0.0-r7YtxymKAwDvXfD6Ygw7u_28882fl5ggpCN896hcMPuV",
+        },
+        .vulkan_headers = .{
+            .url = "git+https://github.com/KhronosGroup/Vulkan-Headers#ca4ece43971296ea761ab4d80425b2bdc142db71",
+            .hash = "N-V-__8AAPYfjALsVauDq4SqQUrPSJj-ugzy8o4c2YdPO15G",
+        },
+    },
+    .minimum_zig_version = "0.18.0-dev.1452+1261d08ff",
+    .paths = .{""},
+    .fingerprint = 0x7c5bf5de1ef90103,
+}
