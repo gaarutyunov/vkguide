@@ -58,6 +58,8 @@ pub fn main(init: std.process.Init) !void {
         .height = @intCast(height),
     };
 
+    const compute_shader align(@alignOf(u32)) = @embedFile("compute_shader").*;
+
     const extensions = try extension_names.toOwnedSlice(gpa);
     var renderer: Renderer = try .init(.{
         .name = "VkGuide",
@@ -68,6 +70,7 @@ pub fn main(init: std.process.Init) !void {
         .base = &vkb,
         .required_instance_extensions = extensions,
         .required_layer_names = @ptrCast(@constCast(&required_layer_names)),
+        .compute_shader = @ptrCast(&compute_shader),
     });
     gpa.free(extensions);
 

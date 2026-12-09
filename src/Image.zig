@@ -94,6 +94,25 @@ pub fn deinit(self: Self, device: Device) void {
     device.proxy.destroyImageView(self.view, null);
 }
 
+pub fn writeTo(self: Self, device: Device, descriptor: vk.DescriptorSet) void {
+    device.proxy.updateDescriptorSets(&.{
+        .{
+            .descriptor_count = 1,
+            .descriptor_type = .storage_image,
+            .dst_set = descriptor,
+            .dst_array_element = 0,
+            .dst_binding = 0,
+            .p_image_info = &.{
+                .{
+                    .image_layout = .general,
+                    .image_view = self.view,
+                    .sampler = .null,
+                },
+            },
+        },
+    }, null);
+}
+
 fn getMemoryTypeIndex(
     instance: Instance,
     device: Device,

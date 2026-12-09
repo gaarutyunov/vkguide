@@ -6,6 +6,8 @@ const Device = @import("Device.zig");
 const Swapchain = @import("Swapchain.zig");
 const Frame = @import("Frame.zig");
 const Image = @import("Image.zig");
+const DescriptorAllocator = @import("DescriptorAllocator.zig");
+const Pipeline = @import("Pipeline.zig");
 
 const Self = @This();
 
@@ -18,6 +20,7 @@ pub const Options = struct {
     required_device_extensions: [][*c]const u8,
     required_instance_extensions: [][*c]const u8,
     base: *const vk.BaseWrapper,
+    compute_shader: []const u32,
 };
 
 instance: Instance = undefined,
@@ -26,7 +29,11 @@ swapchain: Swapchain = undefined,
 frames: []Frame = undefined,
 current_frame: u32 = 0,
 image: Image = undefined,
+descriptor_allocator: DescriptorAllocator = undefined,
+image_descriptor: vk.DescriptorSet = undefined,
+image_descriptor_layout: vk.DescriptorSetLayout = undefined,
 extent: vk.Extent2D = .{ .width = 0, .height = 0 },
+compute_pipeline: Pipeline = undefined,
 
 pub fn init(options: Options) !Self {
     const gpa = options.gpa;
@@ -74,6 +81,45 @@ pub fn init(options: Options) !Self {
         });
     }
 
+    self.descriptor_allocator = try .init(.{
+        .device = self.device,
+        .gpa = gpa,
+        .max_sets = 10,
+        .ratios = &.{
+            .{
+                .descriptor_type = .storage_image,
+                .ratio = 1.0,
+            },
+        },
+    });
+
+    self.image_descriptor_layout = try self.device.proxy.createDescriptorSetLayout(&.{
+        .binding_count = 1,
+        .p_bindings = &.{
+            .{
+                .descriptor_type = .storage_image,
+                .descriptor_count = 1,
+                .binding = 0,
+                .stage_flags = .{
+                    .compute = true,
+                },
+            },
+        },
+    }, null);
+
+    self.image_descriptor = try self.descriptor_allocator.alloc(
+        self.device,
+        self.image_descriptor_layout,
+    );
+    self.image.writeTo(self.device, self.image_descriptor);
+
+    self.compute_pipeline = try .init(.{
+        .device = self.device,
+        .kind = .compute,
+        .shader = options.compute_shader,
+        .layouts = &.{self.image_descriptor_layout},
+    });
+
     return self;
 }
 
@@ -87,7 +133,10 @@ pub fn deinit(self: Self, gpa: std.mem.Allocator) !void {
     gpa.free(self.frames);
 
     self.swapchain.deinit(gpa, self.device);
+    self.descriptor_allocator.deinit(self.device);
+    self.device.proxy.destroyDescriptorSetLayout(self.image_descriptor_layout, null);
     self.image.deinit(self.device);
+    self.compute_pipeline.deinit(self.device);
     self.device.deinit(gpa);
     self.instance.deinit(gpa);
 }
@@ -118,16 +167,19 @@ pub fn draw(self: *Self) !void {
             self.device.graphics_queue.family,
         );
 
-        const clear_color: vk.ClearColorValue = .{
-            .float_32 = .{
-                0,
-                0,
-                @abs(@sin(@as(f32, @floatFromInt(self.current_frame)) / 120.0)),
-                1,
-            },
-        };
-
-        frame.clear(self.image.image, clear_color);
+        frame.proxy.bindPipeline(.compute, self.compute_pipeline.pipeline);
+        frame.proxy.bindDescriptorSets(
+            .compute,
+            self.compute_pipeline.layout,
+            0,
+            &.{self.image_descriptor},
+            null,
+        );
+        frame.proxy.dispatch(
+            @ceil(@as(f32, @floatFromInt(self.extent.width)) / 16.0),
+            @ceil(@as(f32, @floatFromInt(self.extent.height)) / 16.0),
+            1,
+        );
 
         frame.transitionImage(
             self.image.image,

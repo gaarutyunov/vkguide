@@ -27,6 +27,25 @@ pub fn build(b: *std.Build) void {
 
     const translate_mod = translate.createModule();
 
+    const spirv_target = b.resolveTargetQuery(.{
+        .cpu_arch = .spirv32,
+        .os_tag = .vulkan,
+        .cpu_model = .{ .explicit = &std.Target.spirv.cpu.vulkan_v1_3 },
+        .ofmt = .spirv,
+        .cpu_features_add = std.Target.spirv.featureSet(&.{
+            .image_query,
+        }),
+    });
+
+    const compute_shader = b.addObject(.{
+        .name = "compute_shader",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/shaders/gradient.zig"),
+            .target = spirv_target,
+        }),
+        .use_llvm = false,
+    });
+
     const main_mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -39,6 +58,12 @@ pub fn build(b: *std.Build) void {
             .{
                 .name = "vulkan",
                 .module = vulkan.module("vulkan-zig"),
+            },
+            .{
+                .name = "compute_shader",
+                .module = b.createModule(.{
+                    .root_source_file = compute_shader.getEmittedBin(),
+                }),
             },
         },
     });
