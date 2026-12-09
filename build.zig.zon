@@ -10,6 +10,14 @@
             .url = "git+https://github.com/KhronosGroup/Vulkan-Headers#ca4ece43971296ea761ab4d80425b2bdc142db71",
             .hash = "N-V-__8AAPYfjALsVauDq4SqQUrPSJj-ugzy8o4c2YdPO15G",
         },
+        .cimgui = .{
+            .url = "git+https://github.com/cimgui/cimgui#cf9faa028a8965edc65a0e812da4531c5de03e42",
+            .hash = "N-V-__8AAO4FPwBIblMUiQSIy3czF5wn5ZP9i0YPXYkSEby-",
+        },
+        .imgui = .{
+            .url = "git+https://github.com/ocornut/imgui#144727fad6ded3055d388dadc4072c9c25ee1891",
+            .hash = "N-V-__8AAF3PiQCq2K6W13KZHTtd1UCAJRJG7v9cfSHVQJMs",
+        },
     },
     .minimum_zig_version = "0.18.0-dev.1452+1261d08ff",
     .paths = .{""},

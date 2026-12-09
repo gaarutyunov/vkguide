@@ -8,6 +8,7 @@ const Frame = @import("Frame.zig");
 const Image = @import("Image.zig");
 const DescriptorAllocator = @import("DescriptorAllocator.zig");
 const Pipeline = @import("Pipeline.zig");
+const Ui = @import("Ui.zig");
 
 const Self = @This();
 
@@ -34,6 +35,7 @@ image_descriptor: vk.DescriptorSet = undefined,
 image_descriptor_layout: vk.DescriptorSetLayout = undefined,
 extent: vk.Extent2D = .{ .width = 0, .height = 0 },
 compute_pipeline: Pipeline = undefined,
+ui: Ui = undefined,
 
 pub fn init(options: Options) !Self {
     const gpa = options.gpa;
@@ -118,6 +120,14 @@ pub fn init(options: Options) !Self {
         .kind = .compute,
         .shader = options.compute_shader,
         .layouts = &.{self.image_descriptor_layout},
+    });
+
+    self.ui = try .init(.{
+        .gpa = gpa,
+        .device = self.device,
+        .window = options.window,
+        .instance = self.instance,
+        .format = self.swapchain.format,
     });
 
     return self;

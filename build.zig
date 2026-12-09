@@ -10,6 +10,8 @@ pub fn build(b: *std.Build) void {
         .registry = vulkan_headers.path("registry/vk.xml"),
     });
 
+    const imgui = addImgui(b, target, optimize, vulkan_headers.path("include"));
+
     const translate = b.addTranslateC(.{
         .optimize = optimize,
         .target = target,
@@ -18,12 +20,19 @@ pub fn build(b: *std.Build) void {
             \\#define GLFW_INCLUDE_NONE
             \\#define GLFW_INCLUDE_VULKAN
             \\#include <GLFW/glfw3.h>
+            \\
+            \\#define CIMGUI_DEFINE_ENUMS_AND_STRUCTS
+            \\#define CIMGUI_USE_GLFW
+            \\#define CIMGUI_USE_VULKAN
+            \\#include <cimgui.h>
+            \\#include <cimgui_impl.h>
             ,
         ),
     });
 
     translate.linkSystemLibrary("glfw3", .{});
     translate.addSystemIncludePath(vulkan_headers.path("include"));
+    translate.addIncludePath(imgui.include_dir);
 
     const translate_mod = translate.createModule();
 
@@ -68,6 +77,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     main_mod.linkSystemLibrary("glfw3", .{});
+    main_mod.linkLibrary(imgui.lib);
 
     const main_exe = b.addExecutable(.{
         .name = "vkguide",
@@ -79,4 +89,73 @@ pub fn build(b: *std.Build) void {
 
     const run_step = b.step("run", "Run vkguide");
     run_step.dependOn(&run_exe.step);
+}
+
+const Imgui = struct {
+    lib: *std.Build.Step.Compile,
+    include_dir: std.Build.LazyPath,
+};
+
+fn addImgui(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    vulkan_include: std.Build.LazyPath,
+) Imgui {
+    const cimgui_dep = b.dependency("cimgui", .{});
+    const imgui_dep = b.dependency("imgui", .{});
+
+    const imgui_src = b.addWriteFiles();
+    for ([_][]const u8{
+        "cimgui.h",
+        "cimgui.cpp",
+        "cimgui_impl.h",
+        "cimgui_impl.cpp",
+    }) |file| {
+        _ = imgui_src.addCopyFile(cimgui_dep.path(file), file);
+    }
+    _ = imgui_src.addCopyDirectory(imgui_dep.path(""), "imgui", .{
+        .include_extensions = &.{ ".h", ".cpp" },
+    });
+    const imgui_root = imgui_src.getDirectory();
+
+    const imgui_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libcpp = true,
+    });
+    imgui_mod.addIncludePath(imgui_root);
+    imgui_mod.addIncludePath(imgui_root.path(b, "imgui"));
+    imgui_mod.addIncludePath(imgui_root.path(b, "imgui/backends"));
+    imgui_mod.addSystemIncludePath(vulkan_include);
+    imgui_mod.linkSystemLibrary("glfw3", .{});
+    imgui_mod.addCMacro("IMGUI_IMPL_API", "extern \"C\"");
+    imgui_mod.addCMacro("IMGUI_DISABLE_OBSOLETE_FUNCTIONS", "1");
+    imgui_mod.addCMacro("IMGUI_IMPL_VULKAN_NO_PROTOTYPES", "1");
+    imgui_mod.addCMacro("CIMGUI_USE_GLFW", "1");
+    imgui_mod.addCMacro("CIMGUI_USE_VULKAN", "1");
+    imgui_mod.addCSourceFiles(.{
+        .root = imgui_root,
+        .files = &.{
+            "cimgui.cpp",
+            "cimgui_impl.cpp",
+            "imgui/imgui.cpp",
+            "imgui/imgui_demo.cpp",
+            "imgui/imgui_draw.cpp",
+            "imgui/imgui_tables.cpp",
+            "imgui/imgui_widgets.cpp",
+            "imgui/backends/imgui_impl_glfw.cpp",
+            "imgui/backends/imgui_impl_vulkan.cpp",
+        },
+        .flags = &.{ "-std=c++17", "-fno-exceptions", "-fno-rtti" },
+    });
+
+    return .{
+        .lib = b.addLibrary(.{
+            .name = "imgui",
+            .linkage = .static,
+            .root_module = imgui_mod,
+        }),
+        .include_dir = imgui_root,
+    };
 }

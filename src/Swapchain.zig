@@ -18,6 +18,7 @@ swapchain: vk.SwapchainKHR = undefined,
 extent: vk.Extent2D = undefined,
 images: []vk.Image = undefined,
 views: []vk.ImageView = undefined,
+format: vk.Format = undefined,
 
 pub fn init(options: Options) !Self {
     const gpa = options.gpa;
@@ -34,6 +35,7 @@ pub fn init(options: Options) !Self {
     );
 
     const surface_format = try chooseFormat(instance.proxy, physical_device, surface, gpa);
+    self.format = surface_format.format;
     const present_mode = try choosePresentMode(instance.proxy, physical_device, surface, gpa);
     const extent = try chooseExtent(caps, options.actual_extent);
 

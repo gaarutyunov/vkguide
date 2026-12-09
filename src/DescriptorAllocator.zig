@@ -14,6 +14,7 @@ pub const Options = struct {
     device: Device,
     max_sets: u32,
     ratios: []const Ratio,
+    flags: vk.DescriptorPoolCreateFlags = .{},
 };
 
 pool: vk.DescriptorPool = undefined,
@@ -39,6 +40,7 @@ pub fn init(options: Options) !Self {
         .max_sets = options.max_sets,
         .p_pool_sizes = @ptrCast(list.items.ptr),
         .pool_size_count = @intCast(list.items.len),
+        .flags = options.flags,
     }, null);
 
     return self;
