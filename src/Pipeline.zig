@@ -12,6 +12,7 @@ pub const Options = struct {
         compute,
         graphics,
     },
+    push_constants: []const vk.PushConstantRange = &.{},
 };
 
 pipeline: vk.Pipeline = undefined,
@@ -29,6 +30,8 @@ pub fn init(options: Options) !Self {
     self.layout = try options.device.proxy.createPipelineLayout(&.{
         .p_set_layouts = @ptrCast(options.layouts.ptr),
         .set_layout_count = @intCast(options.layouts.len),
+        .p_push_constant_ranges = @ptrCast(options.push_constants.ptr),
+        .push_constant_range_count = @intCast(options.push_constants.len),
     }, null);
 
     self.pipeline = switch (options.kind) {

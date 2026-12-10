@@ -10,6 +10,9 @@ const DescriptorAllocator = @import("DescriptorAllocator.zig");
 const Pipeline = @import("Pipeline.zig");
 const Ui = @import("Ui.zig");
 
+const gradient_color align(@alignOf(u32)) = @embedFile("gradient_color").*;
+const sky align(@alignOf(u32)) = @embedFile("sky").*;
+
 const Self = @This();
 
 pub const Options = struct {
@@ -21,7 +24,21 @@ pub const Options = struct {
     required_device_extensions: [][*c]const u8,
     required_instance_extensions: [][*c]const u8,
     base: *const vk.BaseWrapper,
-    compute_shader: []const u32,
+};
+
+const Vec4 = [4]f32;
+
+pub const PushConstants = extern struct {
+    data1: Vec4 = @splat(0),
+    data2: Vec4 = @splat(0),
+    data3: Vec4 = @splat(0),
+    data4: Vec4 = @splat(0),
+};
+
+const Effect = struct {
+    name: []const u8,
+    pipeline: Pipeline,
+    data: PushConstants,
 };
 
 instance: Instance = undefined,
@@ -34,7 +51,8 @@ descriptor_allocator: DescriptorAllocator = undefined,
 image_descriptor: vk.DescriptorSet = undefined,
 image_descriptor_layout: vk.DescriptorSetLayout = undefined,
 extent: vk.Extent2D = .{ .width = 0, .height = 0 },
-compute_pipeline: Pipeline = undefined,
+effects: []Effect = undefined,
+selected_effect: i32 = 0,
 ui: Ui = undefined,
 
 pub fn init(options: Options) !Self {
@@ -115,11 +133,47 @@ pub fn init(options: Options) !Self {
     );
     self.image.writeTo(self.device, self.image_descriptor);
 
-    self.compute_pipeline = try .init(.{
-        .device = self.device,
-        .kind = .compute,
-        .shader = options.compute_shader,
-        .layouts = &.{self.image_descriptor_layout},
+    self.effects = try gpa.alloc(Effect, 2);
+    @memcpy(self.effects, &[_]Effect{
+        .{
+            .name = "gradient",
+            .pipeline = try .init(.{
+                .device = self.device,
+                .kind = .compute,
+                .shader = @ptrCast(&gradient_color),
+                .layouts = &.{self.image_descriptor_layout},
+                .push_constants = &.{
+                    .{
+                        .stage_flags = .{ .compute = true },
+                        .offset = 0,
+                        .size = @sizeOf(PushConstants),
+                    },
+                },
+            }),
+            .data = .{
+                .data1 = .{ 1, 0, 0, 1 },
+                .data2 = .{ 0, 0, 1, 1 },
+            },
+        },
+        .{
+            .name = "sky",
+            .pipeline = try .init(.{
+                .device = self.device,
+                .kind = .compute,
+                .shader = @ptrCast(&sky),
+                .layouts = &.{self.image_descriptor_layout},
+                .push_constants = &.{
+                    .{
+                        .stage_flags = .{ .compute = true },
+                        .offset = 0,
+                        .size = @sizeOf(PushConstants),
+                    },
+                },
+            }),
+            .data = .{
+                .data1 = .{ 0.1, 0.2, 0.4, 0.97 },
+            },
+        },
     });
 
     self.ui = try .init(.{
@@ -145,13 +199,37 @@ pub fn deinit(self: Self, gpa: std.mem.Allocator) !void {
     self.swapchain.deinit(gpa, self.device);
     self.descriptor_allocator.deinit(self.device);
     self.device.proxy.destroyDescriptorSetLayout(self.image_descriptor_layout, null);
+    self.ui.deinit(self.device);
     self.image.deinit(self.device);
-    self.compute_pipeline.deinit(self.device);
+    for (self.effects) |effect| {
+        effect.pipeline.deinit(self.device);
+    }
+    gpa.free(self.effects);
     self.device.deinit(gpa);
     self.instance.deinit(gpa);
 }
 
-pub fn draw(self: *Self) !void {
+pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
+    var selected_effect = &self.effects[@intCast(self.selected_effect)];
+    const text = try std.mem.concat(gpa, u8, &.{
+        "Selected effect: ",
+        selected_effect.name,
+    });
+    defer gpa.free(text);
+    Ui.render(&.{
+        .text(text),
+        .sliderInt(
+            "Effect index",
+            &self.selected_effect,
+            0,
+            @intCast(self.effects.len - 1),
+        ),
+        .inputFloat4("data1", &selected_effect.data.data1),
+        .inputFloat4("data2", &selected_effect.data.data2),
+        .inputFloat4("data3", &selected_effect.data.data3),
+        .inputFloat4("data4", &selected_effect.data.data4),
+    });
+
     const frame = self.frames[self.current_frame % self.frames.len];
     try frame.wait(self.device);
 
@@ -177,13 +255,20 @@ pub fn draw(self: *Self) !void {
             self.device.graphics_queue.family,
         );
 
-        frame.proxy.bindPipeline(.compute, self.compute_pipeline.pipeline);
+        frame.proxy.bindPipeline(.compute, selected_effect.pipeline.pipeline);
         frame.proxy.bindDescriptorSets(
             .compute,
-            self.compute_pipeline.layout,
+            selected_effect.pipeline.layout,
             0,
             &.{self.image_descriptor},
             null,
+        );
+        frame.proxy.pushConstants(
+            selected_effect.pipeline.layout,
+            .{ .compute = true },
+            0,
+            @sizeOf(PushConstants),
+            &selected_effect.data,
         );
         frame.proxy.dispatch(
             @ceil(@as(f32, @floatFromInt(self.extent.width)) / 16.0),
@@ -212,6 +297,13 @@ pub fn draw(self: *Self) !void {
         frame.transitionImage(
             self.swapchain.images[image_index],
             .transfer_dst_optimal,
+            .color_attachment_optimal,
+            self.device.graphics_queue.family,
+        );
+        Ui.draw(frame, self.swapchain.views[image_index], self.swapchain.extent);
+        frame.transitionImage(
+            self.swapchain.images[image_index],
+            .color_attachment_optimal,
             .present_src_khr,
             self.device.graphics_queue.family,
         );

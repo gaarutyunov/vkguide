@@ -46,13 +46,10 @@ pub fn build(b: *std.Build) void {
         }),
     });
 
-    const compute_shader = b.addObject(.{
-        .name = "compute_shader",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/shaders/gradient.zig"),
-            .target = spirv_target,
-        }),
-        .use_llvm = false,
+    const root_module = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
     });
 
     const main_mod = b.createModule(.{
@@ -69,10 +66,22 @@ pub fn build(b: *std.Build) void {
                 .module = vulkan.module("vulkan-zig"),
             },
             .{
-                .name = "compute_shader",
-                .module = b.createModule(.{
-                    .root_source_file = compute_shader.getEmittedBin(),
-                }),
+                .name = "gradient_color",
+                .module = compileShader(
+                    b,
+                    "gradient_color",
+                    spirv_target,
+                    root_module,
+                ),
+            },
+            .{
+                .name = "sky",
+                .module = compileShader(
+                    b,
+                    "sky",
+                    spirv_target,
+                    root_module,
+                ),
             },
         },
     });
@@ -158,4 +167,31 @@ fn addImgui(
         }),
         .include_dir = imgui_root,
     };
+}
+
+fn compileShader(
+    b: *std.Build,
+    name: []const u8,
+    spirv_target: std.Build.ResolvedTarget,
+    types_module: *std.Build.Module,
+) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.addObject(.{
+            .name = "compute_shader",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(b.fmt(
+                    "src/shaders/{s}.zig",
+                    .{name},
+                )),
+                .target = spirv_target,
+                .imports = &.{
+                    .{
+                        .name = "types",
+                        .module = types_module,
+                    },
+                },
+            }),
+            .use_llvm = false,
+        }).getEmittedBin(),
+    });
 }

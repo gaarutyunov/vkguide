@@ -235,7 +235,8 @@ fn initCandidate(
         .pp_enabled_extension_names = @ptrCast(extension_names.ptr),
         .enabled_layer_count = 0,
         .pp_enabled_layer_names = null,
-        .p_next = &vk.PhysicalDeviceSynchronization2Features{
+        .p_next = &vk.PhysicalDeviceVulkan13Features{
+            .dynamic_rendering = .true,
             .synchronization_2 = .true,
         },
     }, null);
