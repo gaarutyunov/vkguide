@@ -12,6 +12,7 @@ const Ui = @import("Ui.zig");
 
 const gradient_color align(@alignOf(u32)) = @embedFile("gradient_color").*;
 const sky align(@alignOf(u32)) = @embedFile("sky").*;
+const gradient_grid align(@alignOf(u32)) = @embedFile("gradient_grid").*;
 
 const Self = @This();
 
@@ -38,7 +39,7 @@ pub const PushConstants = extern struct {
 const Effect = struct {
     name: []const u8,
     pipeline: Pipeline,
-    data: PushConstants,
+    data: PushConstants = .{},
 };
 
 instance: Instance = undefined,
@@ -133,8 +134,25 @@ pub fn init(options: Options) !Self {
     );
     self.image.writeTo(self.device, self.image_descriptor);
 
-    self.effects = try gpa.alloc(Effect, 2);
+    self.effects = try gpa.alloc(Effect, 3);
     @memcpy(self.effects, &[_]Effect{
+        .{
+            .name = "gradient_grid",
+            .pipeline = try .init(.{
+                .device = self.device,
+                .kind = .compute,
+                .shader = @ptrCast(&gradient_grid),
+                .layouts = &.{self.image_descriptor_layout},
+                .push_constants = &.{
+                    .{
+                        .stage_flags = .{ .compute = true },
+                        .offset = 0,
+                        .size = @sizeOf(PushConstants),
+                    },
+                },
+            }),
+            .data = .{},
+        },
         .{
             .name = "gradient",
             .pipeline = try .init(.{

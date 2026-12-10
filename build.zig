@@ -75,6 +75,15 @@ pub fn build(b: *std.Build) void {
                 ),
             },
             .{
+                .name = "gradient_grid",
+                .module = compileShader(
+                    b,
+                    "gradient_grid",
+                    spirv_target,
+                    root_module,
+                ),
+            },
+            .{
                 .name = "sky",
                 .module = compileShader(
                     b,
