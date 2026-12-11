@@ -8,4 +8,5 @@ Implementation of the [Vulkan Guide](vkguide.dev) in Zig.
 - [Vulkan Tutorial](vulkan-tutorial.com)
 - [Vulkan Examples](https://github.com/SaschaWillems/Vulkan)
 - [vulkan-zig](https://github.com/Snektron/vulkan-zig)
+- [daw](https://codeberg.org/andrewrk/daw/src/branch/main/src/shaders/ui.zig)
 

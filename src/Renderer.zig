@@ -13,6 +13,8 @@ const Ui = @import("Ui.zig");
 const gradient_color align(@alignOf(u32)) = @embedFile("gradient_color").*;
 const sky align(@alignOf(u32)) = @embedFile("sky").*;
 const gradient_grid align(@alignOf(u32)) = @embedFile("gradient_grid").*;
+const colored_triangle_vert align(@alignOf(u32)) = @embedFile("colored_triangle_vert").*;
+const colored_triangle_frag align(@alignOf(u32)) = @embedFile("colored_triangle_frag").*;
 
 const Self = @This();
 
@@ -53,6 +55,7 @@ image_descriptor: vk.DescriptorSet = undefined,
 image_descriptor_layout: vk.DescriptorSetLayout = undefined,
 extent: vk.Extent2D = .{ .width = 0, .height = 0 },
 effects: []Effect = undefined,
+triangle_pipeline: Pipeline = undefined,
 selected_effect: i32 = 0,
 ui: Ui = undefined,
 
@@ -140,8 +143,9 @@ pub fn init(options: Options) !Self {
             .name = "gradient_grid",
             .pipeline = try .init(.{
                 .device = self.device,
-                .kind = .compute,
-                .shader = @ptrCast(&gradient_grid),
+                .properties = .{
+                    .compute = .{ .shader = @ptrCast(&gradient_grid) },
+                },
                 .layouts = &.{self.image_descriptor_layout},
                 .push_constants = &.{
                     .{
@@ -157,8 +161,9 @@ pub fn init(options: Options) !Self {
             .name = "gradient",
             .pipeline = try .init(.{
                 .device = self.device,
-                .kind = .compute,
-                .shader = @ptrCast(&gradient_color),
+                .properties = .{
+                    .compute = .{ .shader = @ptrCast(&gradient_color) },
+                },
                 .layouts = &.{self.image_descriptor_layout},
                 .push_constants = &.{
                     .{
@@ -177,8 +182,9 @@ pub fn init(options: Options) !Self {
             .name = "sky",
             .pipeline = try .init(.{
                 .device = self.device,
-                .kind = .compute,
-                .shader = @ptrCast(&sky),
+                .properties = .{
+                    .compute = .{ .shader = @ptrCast(&sky) },
+                },
                 .layouts = &.{self.image_descriptor_layout},
                 .push_constants = &.{
                     .{
@@ -190,6 +196,18 @@ pub fn init(options: Options) !Self {
             }),
             .data = .{
                 .data1 = .{ 0.1, 0.2, 0.4, 0.97 },
+            },
+        },
+    });
+
+    self.triangle_pipeline = try .init(.{
+        .device = self.device,
+        .layouts = &.{},
+        .properties = .{
+            .graphics = .{
+                .fragment_shader = @ptrCast(&colored_triangle_frag),
+                .vertex_shader = @ptrCast(&colored_triangle_vert),
+                .color_attachment_format = self.image.format,
             },
         },
     });
@@ -223,6 +241,7 @@ pub fn deinit(self: Self, gpa: std.mem.Allocator) !void {
         effect.pipeline.deinit(self.device);
     }
     gpa.free(self.effects);
+    self.triangle_pipeline.deinit(self.device);
     self.device.deinit(gpa);
     self.instance.deinit(gpa);
 }
@@ -273,30 +292,20 @@ pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
             self.device.graphics_queue.family,
         );
 
-        frame.proxy.bindPipeline(.compute, selected_effect.pipeline.pipeline);
-        frame.proxy.bindDescriptorSets(
-            .compute,
-            selected_effect.pipeline.layout,
-            0,
-            &.{self.image_descriptor},
-            null,
-        );
-        frame.proxy.pushConstants(
-            selected_effect.pipeline.layout,
-            .{ .compute = true },
-            0,
-            @sizeOf(PushConstants),
-            &selected_effect.data,
-        );
-        frame.proxy.dispatch(
-            @ceil(@as(f32, @floatFromInt(self.extent.width)) / 16.0),
-            @ceil(@as(f32, @floatFromInt(self.extent.height)) / 16.0),
-            1,
-        );
+        self.drawBackground(frame, selected_effect);
 
         frame.transitionImage(
             self.image.image,
             .general,
+            .color_attachment_optimal,
+            self.device.graphics_queue.family,
+        );
+
+        self.drawGeometry(frame);
+
+        frame.transitionImage(
+            self.image.image,
+            .color_attachment_optimal,
             .transfer_src_optimal,
             self.device.graphics_queue.family,
         );
@@ -343,4 +352,76 @@ pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
     });
 
     self.current_frame += 1;
+}
+
+fn drawBackground(self: *Self, frame: Frame, selected_effect: *const Effect) void {
+    frame.proxy.bindPipeline(.compute, selected_effect.pipeline.pipeline);
+    frame.proxy.bindDescriptorSets(
+        .compute,
+        selected_effect.pipeline.layout,
+        0,
+        &.{self.image_descriptor},
+        null,
+    );
+    frame.proxy.pushConstants(
+        selected_effect.pipeline.layout,
+        .{ .compute = true },
+        0,
+        @sizeOf(PushConstants),
+        &selected_effect.data,
+    );
+    frame.proxy.dispatch(
+        @ceil(@as(f32, @floatFromInt(self.extent.width)) / 16.0),
+        @ceil(@as(f32, @floatFromInt(self.extent.height)) / 16.0),
+        1,
+    );
+}
+
+fn drawGeometry(self: *Self, frame: Frame) void {
+    frame.proxy.beginRendering(&.{
+        .view_mask = 0,
+        .color_attachment_count = 1,
+        .layer_count = 1,
+        .render_area = .{
+            .extent = self.extent,
+            .offset = .{
+                .x = 0,
+                .y = 0,
+            },
+        },
+        .p_color_attachments = &.{
+            .{
+                .image_layout = .color_attachment_optimal,
+                .image_view = self.image.view,
+                .load_op = .load,
+                .clear_value = .{ .color = .{ .float_32 = @splat(0) } },
+                .resolve_image_layout = .color_attachment_optimal,
+                .resolve_mode = .{},
+                .store_op = .store,
+            },
+        },
+    });
+    defer frame.proxy.endRendering();
+
+    frame.proxy.bindPipeline(.graphics, self.triangle_pipeline.pipeline);
+
+    frame.proxy.setViewport(0, &.{
+        .{
+            .x = 0,
+            .y = 0,
+            .width = @floatFromInt(self.extent.width),
+            .height = @floatFromInt(self.extent.height),
+            .min_depth = 0,
+            .max_depth = 1,
+        },
+    });
+
+    frame.proxy.setScissor(0, &.{
+        .{
+            .extent = self.extent,
+            .offset = .{ .x = 0, .y = 0 },
+        },
+    });
+
+    frame.proxy.draw(3, 1, 0, 0);
 }

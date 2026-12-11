@@ -52,6 +52,12 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const vert_config = b.addOptions();
+    const frag_config = b.addOptions();
+    const Stage = enum { frag, vert };
+    vert_config.addOption(Stage, "stage", .vert);
+    frag_config.addOption(Stage, "stage", .frag);
+
     const main_mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -71,7 +77,8 @@ pub fn build(b: *std.Build) void {
                     b,
                     "gradient_color",
                     spirv_target,
-                    root_module,
+                    &.{.{ .name = "types", .module = root_module }},
+                    null,
                 ),
             },
             .{
@@ -80,7 +87,8 @@ pub fn build(b: *std.Build) void {
                     b,
                     "gradient_grid",
                     spirv_target,
-                    root_module,
+                    &.{.{ .name = "types", .module = root_module }},
+                    null,
                 ),
             },
             .{
@@ -89,7 +97,28 @@ pub fn build(b: *std.Build) void {
                     b,
                     "sky",
                     spirv_target,
-                    root_module,
+                    &.{.{ .name = "types", .module = root_module }},
+                    null,
+                ),
+            },
+            .{
+                .name = "colored_triangle_vert",
+                .module = compileShader(
+                    b,
+                    "colored_triangle",
+                    spirv_target,
+                    &.{},
+                    vert_config,
+                ),
+            },
+            .{
+                .name = "colored_triangle_frag",
+                .module = compileShader(
+                    b,
+                    "colored_triangle",
+                    spirv_target,
+                    &.{},
+                    frag_config,
                 ),
             },
         },
@@ -182,24 +211,26 @@ fn compileShader(
     b: *std.Build,
     name: []const u8,
     spirv_target: std.Build.ResolvedTarget,
-    types_module: *std.Build.Module,
+    imports: []const std.Build.Module.Import,
+    options: ?*std.Build.Step.Options,
 ) *std.Build.Module {
+    const mod = b.createModule(.{
+        .root_source_file = b.path(b.fmt(
+            "src/shaders/{s}.zig",
+            .{name},
+        )),
+        .target = spirv_target,
+        .imports = imports,
+    });
+
+    if (options) |opt| {
+        mod.addOptions("config", opt);
+    }
+
     return b.createModule(.{
         .root_source_file = b.addObject(.{
             .name = "compute_shader",
-            .root_module = b.createModule(.{
-                .root_source_file = b.path(b.fmt(
-                    "src/shaders/{s}.zig",
-                    .{name},
-                )),
-                .target = spirv_target,
-                .imports = &.{
-                    .{
-                        .name = "types",
-                        .module = types_module,
-                    },
-                },
-            }),
+            .root_module = mod,
             .use_llvm = false,
         }).getEmittedBin(),
     });

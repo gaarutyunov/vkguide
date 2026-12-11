@@ -5,12 +5,22 @@ const Device = @import("Device.zig");
 const Self = @This();
 
 pub const Options = struct {
-    shader: []const u32, // embedded file not path, aligned to u32
     device: Device,
-    layouts: []const vk.DescriptorSetLayout,
-    kind: enum {
-        compute,
-        graphics,
+    layouts: []const vk.DescriptorSetLayout = &.{},
+    properties: union(enum) {
+        compute: struct {
+            shader: []const u32,
+        },
+        graphics: struct {
+            fragment_shader: []const u32,
+            vertex_shader: []const u32,
+            input_topology: vk.PrimitiveTopology = .triangle_list,
+            polygon_mode: vk.PolygonMode = .fill,
+            cull_mode: vk.CullModeFlags = .{},
+            front_face: vk.FrontFace = .clockwise,
+            color_attachment_format: vk.Format,
+            depth_attachment_format: vk.Format = .undefined,
+        },
     },
     push_constants: []const vk.PushConstantRange = &.{},
 };
@@ -21,12 +31,6 @@ layout: vk.PipelineLayout = undefined,
 pub fn init(options: Options) !Self {
     var self: Self = .{};
 
-    const module = try options.device.proxy.createShaderModule(&.{
-        .code_size = options.shader.len * @sizeOf(std.meta.Elem(@TypeOf(options.shader))),
-        .p_code = @ptrCast(options.shader),
-    }, null);
-    defer options.device.proxy.destroyShaderModule(module, null);
-
     self.layout = try options.device.proxy.createPipelineLayout(&.{
         .p_set_layouts = @ptrCast(options.layouts.ptr),
         .set_layout_count = @intCast(options.layouts.len),
@@ -34,8 +38,14 @@ pub fn init(options: Options) !Self {
         .push_constant_range_count = @intCast(options.push_constants.len),
     }, null);
 
-    self.pipeline = switch (options.kind) {
-        .compute => blk: {
+    self.pipeline = switch (options.properties) {
+        .compute => |properties| blk: {
+            const module = try options.device.proxy.createShaderModule(&.{
+                .code_size = properties.shader.len * @sizeOf(std.meta.Elem(@TypeOf(properties.shader))),
+                .p_code = @ptrCast(properties.shader),
+            }, null);
+            defer options.device.proxy.destroyShaderModule(module, null);
+
             var pipelines: [1]vk.Pipeline = undefined;
 
             _ = try options.device.proxy.createComputePipelines(.null, &.{
@@ -52,7 +62,113 @@ pub fn init(options: Options) !Self {
 
             break :blk pipelines[0];
         },
-        .graphics => unreachable,
+        .graphics => |properties| blk: {
+            const fragment_module = try options.device.proxy.createShaderModule(&.{
+                .code_size = properties.fragment_shader.len *
+                    @sizeOf(std.meta.Elem(@TypeOf(properties.fragment_shader))),
+                .p_code = @ptrCast(properties.fragment_shader),
+            }, null);
+            defer options.device.proxy.destroyShaderModule(fragment_module, null);
+
+            const vertex_module = try options.device.proxy.createShaderModule(&.{
+                .code_size = properties.vertex_shader.len *
+                    @sizeOf(std.meta.Elem(@TypeOf(properties.vertex_shader))),
+                .p_code = @ptrCast(properties.vertex_shader),
+            }, null);
+            defer options.device.proxy.destroyShaderModule(vertex_module, null);
+
+            var pipelines: [1]vk.Pipeline = undefined;
+
+            _ = try options.device.proxy.createGraphicsPipelines(.null, &.{
+                vk.GraphicsPipelineCreateInfo{
+                    .p_stages = &.{
+                        .{
+                            .stage = .{ .fragment = true },
+                            .module = fragment_module,
+                            .p_name = "main",
+                        },
+                        .{
+                            .stage = .{ .vertex = true },
+                            .module = vertex_module,
+                            .p_name = "main",
+                        },
+                    },
+                    .base_pipeline_index = 0,
+                    .layout = self.layout,
+                    .p_dynamic_state = &.{
+                        .dynamic_state_count = 2,
+                        .p_dynamic_states = &.{
+                            .viewport,
+                            .scissor,
+                        },
+                    },
+                    .stage_count = 2,
+                    .p_viewport_state = &.{
+                        .viewport_count = 1,
+                        .scissor_count = 1,
+                    },
+                    .p_color_blend_state = &.{
+                        .logic_op_enable = .false,
+                        .logic_op = .copy,
+                        .attachment_count = 1,
+                        .p_attachments = &.{
+                            .{
+                                .blend_enable = .false,
+                                .color_write_mask = .{
+                                    .r = true,
+                                    .g = true,
+                                    .b = true,
+                                    .a = true,
+                                },
+                                .dst_color_blend_factor = .zero,
+                                .src_alpha_blend_factor = .zero,
+                                .src_color_blend_factor = .zero,
+                                .dst_alpha_blend_factor = .zero,
+                                .color_blend_op = .add,
+                                .alpha_blend_op = .add,
+                            },
+                        },
+                        .blend_constants = @splat(0),
+                    },
+                    .p_input_assembly_state = &.{
+                        .primitive_restart_enable = .false,
+                        .topology = properties.input_topology,
+                    },
+                    .p_rasterization_state = &.{
+                        .front_face = properties.front_face,
+                        .polygon_mode = properties.polygon_mode,
+                        .cull_mode = properties.cull_mode,
+                        .line_width = 1,
+                        .depth_bias_clamp = 0,
+                        .depth_bias_constant_factor = 0,
+                        .depth_bias_enable = .false,
+                        .depth_bias_slope_factor = 0,
+                        .depth_clamp_enable = .false,
+                        .rasterizer_discard_enable = .false,
+                    },
+                    .p_multisample_state = &.{
+                        .sample_shading_enable = .false,
+                        .rasterization_samples = .{
+                            .@"1" = true,
+                        },
+                        .min_sample_shading = 1,
+                        .alpha_to_coverage_enable = .false,
+                        .alpha_to_one_enable = .false,
+                    },
+                    .p_next = &vk.PipelineRenderingCreateInfo{
+                        .color_attachment_count = 1,
+                        .p_color_attachment_formats = &.{properties.color_attachment_format},
+                        .depth_attachment_format = properties.depth_attachment_format,
+                        .stencil_attachment_format = .undefined,
+                        .view_mask = 0,
+                    },
+                    .subpass = 0,
+                    .p_vertex_input_state = &.{},
+                },
+            }, null, &pipelines);
+
+            break :blk pipelines[0];
+        },
     };
 
     return self;
