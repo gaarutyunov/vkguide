@@ -25,20 +25,19 @@ pub const Options = struct {
     push_constants: []const vk.PushConstantRange = &.{},
 };
 
-pipeline: vk.Pipeline = undefined,
-layout: vk.PipelineLayout = undefined,
+handle: vk.Pipeline,
+layout: vk.PipelineLayout,
 
 pub fn init(options: Options) !Self {
-    var self: Self = .{};
-
-    self.layout = try options.device.proxy.createPipelineLayout(&.{
+    const layout = try options.device.proxy.createPipelineLayout(&.{
         .p_set_layouts = @ptrCast(options.layouts.ptr),
         .set_layout_count = @intCast(options.layouts.len),
         .p_push_constant_ranges = @ptrCast(options.push_constants.ptr),
         .push_constant_range_count = @intCast(options.push_constants.len),
     }, null);
+    errdefer options.device.proxy.destroyPipelineLayout(layout, null);
 
-    self.pipeline = switch (options.properties) {
+    const pipeline = switch (options.properties) {
         .compute => |properties| blk: {
             const module = try options.device.proxy.createShaderModule(&.{
                 .code_size = properties.shader.len * @sizeOf(std.meta.Elem(@TypeOf(properties.shader))),
@@ -56,7 +55,7 @@ pub fn init(options: Options) !Self {
                         .p_name = "main",
                     },
                     .base_pipeline_index = 0,
-                    .layout = self.layout,
+                    .layout = layout,
                 },
             }, null, &pipelines);
 
@@ -94,7 +93,7 @@ pub fn init(options: Options) !Self {
                         },
                     },
                     .base_pipeline_index = 0,
-                    .layout = self.layout,
+                    .layout = layout,
                     .p_dynamic_state = &.{
                         .dynamic_state_count = 2,
                         .p_dynamic_states = &.{
@@ -171,10 +170,11 @@ pub fn init(options: Options) !Self {
         },
     };
 
-    return self;
+    return .{ .layout = layout, .handle = pipeline };
 }
 
-pub fn deinit(self: Self, device: Device) void {
+pub fn deinit(self: *Self, device: Device) void {
     device.proxy.destroyPipelineLayout(self.layout, null);
-    device.proxy.destroyPipeline(self.pipeline, null);
+    device.proxy.destroyPipeline(self.handle, null);
+    self.* = undefined;
 }

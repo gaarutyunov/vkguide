@@ -8,21 +8,19 @@ pub const Options = struct {
 };
 
 family: u32,
-proxy: vk.QueueProxy = undefined,
+proxy: vk.QueueProxy,
 
 pub fn init(options: Options) Self {
-    var self: Self = .{ .family = options.family };
+    const queue = options.device.getDeviceQueue(options.family, 0);
 
-    const queue = options.device.getDeviceQueue(self.family, 0);
+    const proxy = vk.QueueProxy.init(queue, options.device.wrapper);
 
-    self.proxy = vk.QueueProxy.init(queue, options.device.wrapper);
-
-    return self;
+    return .{ .proxy = proxy, .family = options.family };
 }
 
 pub const SubmitOptions = struct {
-    wait_semaphore: vk.Semaphore,
-    signal_semaphore: vk.Semaphore,
+    wait_semaphore: ?vk.Semaphore = null,
+    signal_semaphore: ?vk.Semaphore = null,
     cmd: vk.CommandBuffer,
     fence: vk.Fence,
 };
@@ -30,24 +28,24 @@ pub const SubmitOptions = struct {
 pub fn submit(self: Self, options: SubmitOptions) !void {
     try self.proxy.submit2(&.{
         .{
-            .p_wait_semaphore_infos = &.{
+            .p_wait_semaphore_infos = if (options.wait_semaphore) |sem| &.{
                 .{
                     .device_index = 0,
-                    .semaphore = options.wait_semaphore,
+                    .semaphore = sem,
                     .value = 1,
                     .stage_mask = .{ .color_attachment_output = true },
                 },
-            },
-            .p_signal_semaphore_infos = &.{
+            } else null,
+            .p_signal_semaphore_infos = if (options.signal_semaphore) |sem| &.{
                 .{
                     .device_index = 0,
-                    .semaphore = options.signal_semaphore,
+                    .semaphore = sem,
                     .value = 1,
                     .stage_mask = .{ .all_graphics = true },
                 },
-            },
-            .wait_semaphore_info_count = 1,
-            .signal_semaphore_info_count = 1,
+            } else null,
+            .wait_semaphore_info_count = if (options.wait_semaphore) |_| 1 else 0,
+            .signal_semaphore_info_count = if (options.signal_semaphore) |_| 1 else 0,
             .command_buffer_info_count = 1,
             .p_command_buffer_infos = &.{
                 .{

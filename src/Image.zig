@@ -3,6 +3,7 @@ const c = @import("c");
 const vk = @import("vulkan");
 const Device = @import("Device.zig");
 const Instance = @import("Instance.zig");
+const Memory = @import("Memory.zig");
 
 const Self = @This();
 
@@ -13,29 +14,20 @@ pub const Options = struct {
     instance: Instance,
 };
 
-image: vk.Image = undefined,
-memory: vk.DeviceMemory = undefined,
-view: vk.ImageView = undefined,
+image: vk.Image,
+memory: Memory,
+view: vk.ImageView,
 extent: vk.Extent3D,
 format: vk.Format,
 
 pub fn init(options: Options) !Self {
-    var self: Self = .{
-        .extent = .{
-            .width = options.extent.width,
-            .height = options.extent.height,
-            .depth = 1,
-        },
-        .format = .r16g16b16a16_sfloat,
-    };
-
     const sharing_mode: vk.SharingMode =
         if (options.device.graphics_queue.family == options.device.present_queue.family)
             .exclusive
         else
             .concurrent;
 
-    self.image = try options.device.proxy.createImage(&vk.ImageCreateInfo{
+    const image = try options.device.proxy.createImage(&vk.ImageCreateInfo{
         .format = options.format,
         .extent = options.extent,
         .mip_levels = 1,
@@ -52,22 +44,20 @@ pub fn init(options: Options) !Self {
         .sharing_mode = sharing_mode,
         .initial_layout = .undefined,
     }, null);
+    errdefer options.device.proxy.destroyImage(image, null);
 
-    const mem_req = options.device.proxy.getImageMemoryRequirements(self.image);
-    self.memory = try options.device.proxy.allocateMemory(&.{
-        .allocation_size = mem_req.size,
-        .memory_type_index = getMemoryTypeIndex(
-            options.instance,
-            options.device,
-            mem_req.memory_type_bits,
-            .{ .device_local = true },
-        ),
-    }, null);
+    var memory: Memory = try .init(.{
+        .target = .{
+            .image = image,
+        },
+        .flags = .{ .device_local = true },
+        .device = options.device,
+        .instance = options.instance,
+    });
+    errdefer memory.deinit(options.device);
 
-    try options.device.proxy.bindImageMemory(self.image, self.memory, 0);
-
-    self.view = try options.device.proxy.createImageView(&.{
-        .image = self.image,
+    const view = try options.device.proxy.createImageView(&.{
+        .image = image,
         .format = options.format,
         .view_type = .@"2d",
         .components = .{
@@ -85,13 +75,24 @@ pub fn init(options: Options) !Self {
         },
     }, null);
 
-    return self;
+    return .{
+        .extent = .{
+            .width = options.extent.width,
+            .height = options.extent.height,
+            .depth = 1,
+        },
+        .format = .r16g16b16a16_sfloat,
+        .image = image,
+        .view = view,
+        .memory = memory,
+    };
 }
 
-pub fn deinit(self: Self, device: Device) void {
+pub fn deinit(self: *Self, device: Device) void {
     device.proxy.destroyImage(self.image, null);
-    device.proxy.freeMemory(self.memory, null);
+    self.memory.deinit(device);
     device.proxy.destroyImageView(self.view, null);
+    self.* = undefined;
 }
 
 pub fn writeTo(self: Self, device: Device, descriptor: vk.DescriptorSet) void {
@@ -111,26 +112,4 @@ pub fn writeTo(self: Self, device: Device, descriptor: vk.DescriptorSet) void {
             },
         },
     }, null);
-}
-
-fn getMemoryTypeIndex(
-    instance: Instance,
-    device: Device,
-    type_bits: u32,
-    flags: vk.MemoryPropertyFlags,
-) u32 {
-    const props = instance.proxy.getPhysicalDeviceMemoryProperties(device.physical_device);
-
-    var bits = type_bits;
-    for (props.memory_types[0..props.memory_type_count], 0..) |mem_type, i| {
-        if (bits & 1 == 1) {
-            if (std.meta.eql(mem_type.property_flags, flags)) {
-                return @intCast(i);
-            }
-        }
-
-        bits >>= 1;
-    }
-
-    return 0;
 }

@@ -110,7 +110,7 @@ pub fn init(options: Options) !Self {
     return self;
 }
 
-pub fn deinit(self: Self, device: Device) void {
+pub fn deinit(self: *Self, device: Device) void {
     c.ImGui_ImplVulkan_Shutdown();
     self.descriptor_allocator.deinit(device);
 }

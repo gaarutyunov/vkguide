@@ -14,11 +14,11 @@ pub const Options = struct {
     actual_extent: vk.Extent2D,
 };
 
-swapchain: vk.SwapchainKHR = undefined,
-extent: vk.Extent2D = undefined,
-images: []vk.Image = undefined,
-views: []vk.ImageView = undefined,
-format: vk.Format = undefined,
+swapchain: vk.SwapchainKHR,
+extent: vk.Extent2D,
+images: []vk.Image,
+views: []vk.ImageView,
+format: vk.Format,
 
 pub fn init(options: Options) !Self {
     const gpa = options.gpa;
@@ -27,20 +27,16 @@ pub fn init(options: Options) !Self {
     const physical_device = device.physical_device;
     const surface = instance.surface;
 
-    var self: Self = .{};
-
     const caps = try instance.proxy.getPhysicalDeviceSurfaceCapabilitiesKHR(
         physical_device,
         surface,
     );
 
     const surface_format = try chooseFormat(instance.proxy, physical_device, surface, gpa);
-    self.format = surface_format.format;
     const present_mode = try choosePresentMode(instance.proxy, physical_device, surface, gpa);
     const extent = try chooseExtent(caps, options.actual_extent);
 
     if (extent.height == 0 or extent.width == 0) return error.InvalidExtent;
-    self.extent = extent;
 
     const image_count = @min(caps.max_image_count, caps.min_image_count + 1);
 
@@ -53,7 +49,7 @@ pub fn init(options: Options) !Self {
     else
         .exclusive;
 
-    self.swapchain = try device.proxy.createSwapchainKHR(&.{
+    const swapchain = try device.proxy.createSwapchainKHR(&.{
         .min_image_count = image_count,
         .surface = surface,
         .image_format = surface_format.format,
@@ -72,15 +68,18 @@ pub fn init(options: Options) !Self {
         .p_queue_family_indices = &qfi,
         .pre_transform = caps.current_transform,
     }, null);
+    errdefer device.proxy.destroySwapchainKHR(swapchain, null);
 
-    self.images = try device.proxy.getSwapchainImagesAllocKHR(
-        self.swapchain,
+    const images = try device.proxy.getSwapchainImagesAllocKHR(
+        swapchain,
         gpa,
     );
-    self.views = try gpa.alloc(vk.ImageView, self.images.len);
+    errdefer gpa.free(images);
+    const views = try gpa.alloc(vk.ImageView, images.len);
+    errdefer gpa.free(views);
 
-    for (self.images, 0..) |image, i| {
-        self.views[i] = try device.proxy.createImageView(&.{
+    for (images, 0..) |image, i| {
+        views[i] = try device.proxy.createImageView(&.{
             .image = image,
             .format = surface_format.format,
             .view_type = .@"2d",
@@ -98,18 +97,26 @@ pub fn init(options: Options) !Self {
                 .layer_count = 1,
             },
         }, null);
+        errdefer device.proxy.destroyImageView(views[i], null);
     }
 
-    return self;
+    return .{
+        .views = views,
+        .swapchain = swapchain,
+        .format = surface_format.format,
+        .images = images,
+        .extent = extent,
+    };
 }
 
-pub fn deinit(self: Self, gpa: std.mem.Allocator, device: Device) void {
+pub fn deinit(self: *Self, gpa: std.mem.Allocator, device: Device) void {
     for (self.views) |view| {
         device.proxy.destroyImageView(view, null);
     }
     gpa.free(self.views);
     gpa.free(self.images);
     device.proxy.destroySwapchainKHR(self.swapchain, null);
+    self.* = undefined;
 }
 
 fn chooseFormat(

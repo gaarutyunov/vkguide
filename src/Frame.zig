@@ -7,56 +7,70 @@ pub const Options = struct {
     device: Device,
 };
 
-proxy: vk.CommandBufferProxy = undefined,
-pool: vk.CommandPool = undefined,
-buffer: vk.CommandBuffer = undefined,
-swapchain_semaphor: vk.Semaphore = undefined,
-render_semaphor: vk.Semaphore = undefined,
-render_fence: vk.Fence = undefined,
+proxy: vk.CommandBufferProxy,
+pool: vk.CommandPool,
+buffer: vk.CommandBuffer,
+swapchain_semaphor: vk.Semaphore,
+render_semaphor: vk.Semaphore,
+render_fence: vk.Fence,
 
 pub fn init(options: Options) !Self {
     const device = options.device;
 
-    var self: Self = .{};
-
-    self.pool = try device.proxy.createCommandPool(
+    const pool = try device.proxy.createCommandPool(
         &.{
             .queue_family_index = device.graphics_queue.family,
             .flags = .{ .reset_command_buffer = true },
         },
         null,
     );
+    errdefer device.proxy.destroyCommandPool(pool, null);
+
+    var buffer: vk.CommandBuffer = undefined;
     try device.proxy.allocateCommandBuffers(
         &.{
             .command_buffer_count = 1,
-            .command_pool = self.pool,
+            .command_pool = pool,
             .level = .primary,
         },
-        @ptrCast(&self.buffer),
+        @ptrCast(&buffer),
     );
-    self.render_fence = try device.proxy.createFence(
+
+    const render_fence = try device.proxy.createFence(
         &.{ .flags = .{ .signaled = true } },
         null,
     );
-    self.swapchain_semaphor = try device.proxy.createSemaphore(
+    errdefer device.proxy.destroyFence(render_fence, null);
+
+    const swapchain_semaphore = try device.proxy.createSemaphore(
         &.{ .flags = .{} },
         null,
     );
-    self.render_semaphor = try device.proxy.createSemaphore(
+    errdefer device.proxy.destroySemaphore(swapchain_semaphore, null);
+
+    const render_semaphore = try device.proxy.createSemaphore(
         &.{ .flags = .{} },
         null,
     );
 
-    self.proxy = vk.CommandBufferProxy.init(self.buffer, device.proxy.wrapper);
+    const proxy = vk.CommandBufferProxy.init(buffer, device.proxy.wrapper);
 
-    return self;
+    return .{
+        .proxy = proxy,
+        .render_fence = render_fence,
+        .pool = pool,
+        .buffer = buffer,
+        .swapchain_semaphor = swapchain_semaphore,
+        .render_semaphor = render_semaphore,
+    };
 }
 
-pub fn deinit(self: Self, device: Device) void {
+pub fn deinit(self: *Self, device: Device) void {
     device.proxy.destroyCommandPool(self.pool, null);
     device.proxy.destroyFence(self.render_fence, null);
     device.proxy.destroySemaphore(self.swapchain_semaphor, null);
     device.proxy.destroySemaphore(self.render_semaphor, null);
+    self.* = undefined;
 }
 
 pub fn wait(self: Self, device: Device) !void {

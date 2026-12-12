@@ -17,11 +17,10 @@ pub const Options = struct {
     flags: vk.DescriptorPoolCreateFlags = .{},
 };
 
-pool: vk.DescriptorPool = undefined,
+pool: vk.DescriptorPool,
 
 pub fn init(options: Options) !Self {
     const gpa = options.gpa;
-    var self: Self = .{};
 
     var list: std.ArrayList(vk.DescriptorPoolSize) = try .initCapacity(
         gpa,
@@ -36,14 +35,16 @@ pub fn init(options: Options) !Self {
         });
     }
 
-    self.pool = try options.device.proxy.createDescriptorPool(&.{
+    const pool = try options.device.proxy.createDescriptorPool(&.{
         .max_sets = options.max_sets,
         .p_pool_sizes = @ptrCast(list.items.ptr),
         .pool_size_count = @intCast(list.items.len),
         .flags = options.flags,
     }, null);
 
-    return self;
+    return .{
+        .pool = pool,
+    };
 }
 
 pub fn alloc(self: Self, device: Device, layout: vk.DescriptorSetLayout) !vk.DescriptorSet {
@@ -62,6 +63,7 @@ pub fn reset(self: Self, device: Device) void {
     device.proxy.resetDescriptorPool(self.pool, .{});
 }
 
-pub fn deinit(self: Self, device: Device) void {
+pub fn deinit(self: *Self, device: Device) void {
     device.proxy.destroyDescriptorPool(self.pool, null);
+    self.* = undefined;
 }

@@ -12,14 +12,13 @@ pub const Options = struct {
     required_device_extensions: [][*c]const u8,
 };
 
-proxy: vk.DeviceProxy = undefined,
-physical_device: vk.PhysicalDevice = undefined,
-graphics_queue: Queue = undefined,
-present_queue: Queue = undefined,
+proxy: vk.DeviceProxy,
+physical_device: vk.PhysicalDevice,
+graphics_queue: Queue,
+present_queue: Queue,
 
 pub fn init(options: Options) !Self {
     const gpa = options.gpa;
-    var self: Self = .{};
 
     const candidate = try chooseDevice(
         options.instance.proxy,
@@ -27,7 +26,7 @@ pub fn init(options: Options) !Self {
         options.instance.surface,
         options.required_device_extensions,
     );
-    self.physical_device = candidate.physical_device;
+    const physical_device = candidate.physical_device;
     const device = try initCandidate(
         options.instance.proxy,
         candidate,
@@ -39,22 +38,28 @@ pub fn init(options: Options) !Self {
         device,
         options.instance.proxy.wrapper.dispatch.vkGetDeviceProcAddr.?,
     );
-    self.proxy = vk.DeviceProxy.init(device, vkd);
-    self.graphics_queue = .init(.{
+    const proxy = vk.DeviceProxy.init(device, vkd);
+    const graphics_queue: Queue = .init(.{
         .family = candidate.queues.graphics_family,
-        .device = self.proxy,
+        .device = proxy,
     });
-    self.present_queue = .init(.{
+    const present_queue: Queue = .init(.{
         .family = candidate.queues.present_family,
-        .device = self.proxy,
+        .device = proxy,
     });
 
-    return self;
+    return .{
+        .graphics_queue = graphics_queue,
+        .present_queue = present_queue,
+        .proxy = proxy,
+        .physical_device = physical_device,
+    };
 }
 
-pub fn deinit(self: Self, gpa: std.mem.Allocator) void {
+pub fn deinit(self: *Self, gpa: std.mem.Allocator) void {
     self.proxy.destroyDevice(null);
     gpa.destroy(self.proxy.wrapper);
+    self.* = undefined;
 }
 
 const QueueAllocation = struct {
@@ -238,6 +243,12 @@ fn initCandidate(
         .p_next = &vk.PhysicalDeviceVulkan13Features{
             .dynamic_rendering = .true,
             .synchronization_2 = .true,
+            .p_next = @ptrCast(@constCast(&vk.PhysicalDeviceVulkan12Features{
+                .buffer_device_address = .true,
+            })),
+        },
+        .p_enabled_features = &vk.PhysicalDeviceFeatures{
+            .shader_int_64 = .true,
         },
     }, null);
 }

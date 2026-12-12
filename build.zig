@@ -37,12 +37,13 @@ pub fn build(b: *std.Build) void {
     const translate_mod = translate.createModule();
 
     const spirv_target = b.resolveTargetQuery(.{
-        .cpu_arch = .spirv32,
+        .cpu_arch = .spirv64,
         .os_tag = .vulkan,
         .cpu_model = .{ .explicit = &std.Target.spirv.cpu.vulkan_v1_3 },
         .ofmt = .spirv,
         .cpu_features_add = std.Target.spirv.featureSet(&.{
             .image_query,
+            .int64,
         }),
     });
 
@@ -119,6 +120,16 @@ pub fn build(b: *std.Build) void {
                     spirv_target,
                     &.{},
                     frag_config,
+                ),
+            },
+            .{
+                .name = "colored_triangle_mesh",
+                .module = compileShader(
+                    b,
+                    "colored_triangle_mesh",
+                    spirv_target,
+                    &.{.{ .name = "types", .module = root_module }},
+                    null,
                 ),
             },
         },
@@ -228,7 +239,7 @@ fn compileShader(
     }
 
     return b.createModule(.{
-        .root_source_file = b.addObject(.{
+        .root_source_file = b.addExecutable(.{
             .name = "compute_shader",
             .root_module = mod,
             .use_llvm = false,

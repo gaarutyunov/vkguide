@@ -9,12 +9,15 @@ const Image = @import("Image.zig");
 const DescriptorAllocator = @import("DescriptorAllocator.zig");
 const Pipeline = @import("Pipeline.zig");
 const Ui = @import("Ui.zig");
+const Buffer = @import("Buffer.zig");
+const Mesh = @import("Mesh.zig");
 
 const gradient_color align(@alignOf(u32)) = @embedFile("gradient_color").*;
 const sky align(@alignOf(u32)) = @embedFile("sky").*;
 const gradient_grid align(@alignOf(u32)) = @embedFile("gradient_grid").*;
 const colored_triangle_vert align(@alignOf(u32)) = @embedFile("colored_triangle_vert").*;
 const colored_triangle_frag align(@alignOf(u32)) = @embedFile("colored_triangle_frag").*;
+const colored_triangle_mesh align(@alignOf(u32)) = @embedFile("colored_triangle_mesh").*;
 
 const Self = @This();
 
@@ -30,6 +33,7 @@ pub const Options = struct {
 };
 
 const Vec4 = [4]f32;
+const Mat4 = [4]Vec4;
 
 pub const PushConstants = extern struct {
     data1: Vec4 = @splat(0),
@@ -38,32 +42,38 @@ pub const PushConstants = extern struct {
     data4: Vec4 = @splat(0),
 };
 
+pub const MeshPushConstants = extern struct {
+    world_matrix: Mat4,
+    vertex_buffer: usize,
+};
+
 const Effect = struct {
     name: []const u8,
     pipeline: Pipeline,
     data: PushConstants = .{},
 };
 
-instance: Instance = undefined,
-device: Device = undefined,
-swapchain: Swapchain = undefined,
-frames: []Frame = undefined,
+instance: Instance,
+device: Device,
+swapchain: Swapchain,
+frames: []Frame,
 current_frame: u32 = 0,
-image: Image = undefined,
-descriptor_allocator: DescriptorAllocator = undefined,
-image_descriptor: vk.DescriptorSet = undefined,
-image_descriptor_layout: vk.DescriptorSetLayout = undefined,
+image: Image,
+descriptor_allocator: DescriptorAllocator,
+image_descriptor: vk.DescriptorSet,
+image_descriptor_layout: vk.DescriptorSetLayout,
 extent: vk.Extent2D = .{ .width = 0, .height = 0 },
-effects: []Effect = undefined,
-triangle_pipeline: Pipeline = undefined,
+effects: []Effect,
+triangle_pipeline: Pipeline,
 selected_effect: i32 = 0,
-ui: Ui = undefined,
+ui: Ui,
+mesh: Mesh,
+mesh_pipeline: Pipeline,
 
 pub fn init(options: Options) !Self {
     const gpa = options.gpa;
-    var self: Self = .{};
 
-    self.instance = try .init(.{
+    var instance: Instance = try .init(.{
         .name = options.name,
         .gpa = gpa,
         .required_layer_names = options.required_layer_names,
@@ -71,42 +81,53 @@ pub fn init(options: Options) !Self {
         .base = options.base,
         .window = options.window,
     });
+    errdefer instance.deinit(gpa);
 
-    self.device = try .init(.{
-        .instance = self.instance,
+    var device: Device = try .init(.{
+        .instance = instance,
         .gpa = gpa,
         .required_device_extensions = options.required_device_extensions,
     });
+    errdefer device.deinit(gpa);
 
-    self.swapchain = try .init(.{
+    var swapchain: Swapchain = try .init(.{
         .gpa = gpa,
-        .instance = self.instance,
-        .device = self.device,
+        .instance = instance,
+        .device = device,
         .actual_extent = options.actual_extent,
     });
+    errdefer swapchain.deinit(gpa, device);
 
-    self.image = try .init(.{
+    var image: Image = try .init(.{
         .extent = .{
             .width = options.actual_extent.width,
             .height = options.actual_extent.height,
             .depth = 1,
         },
         .format = .r16g16b16a16_sfloat,
-        .device = self.device,
-        .instance = self.instance,
+        .device = device,
+        .instance = instance,
     });
+    errdefer image.deinit(device);
 
-    const total_frames = self.swapchain.images.len;
-    self.frames = try gpa.alloc(Frame, total_frames);
+    const total_frames = swapchain.images.len;
+    var frames = try gpa.alloc(Frame, total_frames);
+    errdefer gpa.free(frames);
 
     for (0..total_frames) |i| {
-        self.frames[i] = try .init(.{
-            .device = self.device,
+        frames[i] = try .init(.{
+            .device = device,
         });
     }
 
-    self.descriptor_allocator = try .init(.{
-        .device = self.device,
+    errdefer {
+        for (frames) |*frame| {
+            frame.deinit(device);
+        }
+    }
+
+    var descriptor_allocator: DescriptorAllocator = try .init(.{
+        .device = device,
         .gpa = gpa,
         .max_sets = 10,
         .ratios = &.{
@@ -116,8 +137,9 @@ pub fn init(options: Options) !Self {
             },
         },
     });
+    errdefer descriptor_allocator.deinit(device);
 
-    self.image_descriptor_layout = try self.device.proxy.createDescriptorSetLayout(&.{
+    const image_descriptor_layout = try device.proxy.createDescriptorSetLayout(&.{
         .binding_count = 1,
         .p_bindings = &.{
             .{
@@ -130,23 +152,25 @@ pub fn init(options: Options) !Self {
             },
         },
     }, null);
+    errdefer device.proxy.destroyDescriptorSetLayout(image_descriptor_layout, null);
 
-    self.image_descriptor = try self.descriptor_allocator.alloc(
-        self.device,
-        self.image_descriptor_layout,
+    const image_descriptor = try descriptor_allocator.alloc(
+        device,
+        image_descriptor_layout,
     );
-    self.image.writeTo(self.device, self.image_descriptor);
+    image.writeTo(device, image_descriptor);
 
-    self.effects = try gpa.alloc(Effect, 3);
-    @memcpy(self.effects, &[_]Effect{
+    const effects = try gpa.alloc(Effect, 3);
+    errdefer gpa.free(effects);
+    @memcpy(effects, &[_]Effect{
         .{
             .name = "gradient_grid",
             .pipeline = try .init(.{
-                .device = self.device,
+                .device = device,
                 .properties = .{
                     .compute = .{ .shader = @ptrCast(&gradient_grid) },
                 },
-                .layouts = &.{self.image_descriptor_layout},
+                .layouts = &.{image_descriptor_layout},
                 .push_constants = &.{
                     .{
                         .stage_flags = .{ .compute = true },
@@ -160,11 +184,11 @@ pub fn init(options: Options) !Self {
         .{
             .name = "gradient",
             .pipeline = try .init(.{
-                .device = self.device,
+                .device = device,
                 .properties = .{
                     .compute = .{ .shader = @ptrCast(&gradient_color) },
                 },
-                .layouts = &.{self.image_descriptor_layout},
+                .layouts = &.{image_descriptor_layout},
                 .push_constants = &.{
                     .{
                         .stage_flags = .{ .compute = true },
@@ -181,11 +205,11 @@ pub fn init(options: Options) !Self {
         .{
             .name = "sky",
             .pipeline = try .init(.{
-                .device = self.device,
+                .device = device,
                 .properties = .{
                     .compute = .{ .shader = @ptrCast(&sky) },
                 },
-                .layouts = &.{self.image_descriptor_layout},
+                .layouts = &.{image_descriptor_layout},
                 .push_constants = &.{
                     .{
                         .stage_flags = .{ .compute = true },
@@ -199,34 +223,89 @@ pub fn init(options: Options) !Self {
             },
         },
     });
+    errdefer {
+        for (effects) |*effect| {
+            effect.pipeline.deinit(device);
+        }
+    }
 
-    self.triangle_pipeline = try .init(.{
-        .device = self.device,
+    var triangle_pipeline: Pipeline = try .init(.{
+        .device = device,
         .layouts = &.{},
         .properties = .{
             .graphics = .{
                 .fragment_shader = @ptrCast(&colored_triangle_frag),
                 .vertex_shader = @ptrCast(&colored_triangle_vert),
-                .color_attachment_format = self.image.format,
+                .color_attachment_format = image.format,
             },
         },
     });
+    errdefer triangle_pipeline.deinit(device);
 
-    self.ui = try .init(.{
+    var ui: Ui = try .init(.{
         .gpa = gpa,
-        .device = self.device,
+        .device = device,
         .window = options.window,
-        .instance = self.instance,
-        .format = self.swapchain.format,
+        .instance = instance,
+        .format = swapchain.format,
     });
+    errdefer ui.deinit(device);
 
-    return self;
+    var mesh: Mesh = try .init(.{
+        .device = device,
+        .instance = instance,
+        .gpa = gpa,
+        .indices = &.{ 0, 1, 2, 2, 1, 3 },
+        .vertices = &.{
+            .{ .position = .{ 0.5, -0.5, 0 }, .color = .{ 0, 0, 0, 1 } },
+            .{ .position = .{ 0.5, 0.5, 0 }, .color = .{ 0.5, 0.5, 0.5, 1 } },
+            .{ .position = .{ -0.5, -0.5, 0 }, .color = .{ 1, 0, 0, 1 } },
+            .{ .position = .{ -0.5, 0.5, 0 }, .color = .{ 0, 1, 0, 1 } },
+        },
+    });
+    errdefer mesh.deinit(device);
+
+    var mesh_pipeline: Pipeline = try .init(.{
+        .device = device,
+        .properties = .{
+            .graphics = .{
+                .fragment_shader = @ptrCast(&colored_triangle_frag),
+                .vertex_shader = @ptrCast(&colored_triangle_mesh),
+                .color_attachment_format = image.format,
+            },
+        },
+        .layouts = &.{},
+        .push_constants = &.{
+            .{
+                .size = @sizeOf(MeshPushConstants),
+                .offset = 0,
+                .stage_flags = .{ .vertex = true },
+            },
+        },
+    });
+    errdefer mesh_pipeline.deinit(device);
+
+    return .{
+        .device = device,
+        .triangle_pipeline = triangle_pipeline,
+        .frames = frames,
+        .effects = effects,
+        .image_descriptor_layout = image_descriptor_layout,
+        .descriptor_allocator = descriptor_allocator,
+        .swapchain = swapchain,
+        .instance = instance,
+        .image = image,
+        .image_descriptor = image_descriptor,
+        .ui = ui,
+        .mesh = mesh,
+        .mesh_pipeline = mesh_pipeline,
+    };
 }
 
-pub fn deinit(self: Self, gpa: std.mem.Allocator) !void {
+pub fn deinit(self: *Self, gpa: std.mem.Allocator) !void {
     try self.device.proxy.deviceWaitIdle();
 
-    for (self.frames) |frame| {
+    for (self.frames) |*frame| {
         frame.deinit(self.device);
     }
 
@@ -237,13 +316,16 @@ pub fn deinit(self: Self, gpa: std.mem.Allocator) !void {
     self.device.proxy.destroyDescriptorSetLayout(self.image_descriptor_layout, null);
     self.ui.deinit(self.device);
     self.image.deinit(self.device);
-    for (self.effects) |effect| {
+    for (self.effects) |*effect| {
         effect.pipeline.deinit(self.device);
     }
     gpa.free(self.effects);
+    self.mesh.deinit(self.device);
     self.triangle_pipeline.deinit(self.device);
+    self.mesh_pipeline.deinit(self.device);
     self.device.deinit(gpa);
     self.instance.deinit(gpa);
+    self.* = undefined;
 }
 
 pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
@@ -355,7 +437,7 @@ pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
 }
 
 fn drawBackground(self: *Self, frame: Frame, selected_effect: *const Effect) void {
-    frame.proxy.bindPipeline(.compute, selected_effect.pipeline.pipeline);
+    frame.proxy.bindPipeline(.compute, selected_effect.pipeline.handle);
     frame.proxy.bindDescriptorSets(
         .compute,
         selected_effect.pipeline.layout,
@@ -403,7 +485,7 @@ fn drawGeometry(self: *Self, frame: Frame) void {
     });
     defer frame.proxy.endRendering();
 
-    frame.proxy.bindPipeline(.graphics, self.triangle_pipeline.pipeline);
+    frame.proxy.bindPipeline(.graphics, self.triangle_pipeline.handle);
 
     frame.proxy.setViewport(0, &.{
         .{
@@ -424,4 +506,25 @@ fn drawGeometry(self: *Self, frame: Frame) void {
     });
 
     frame.proxy.draw(3, 1, 0, 0);
+
+    frame.proxy.bindPipeline(.graphics, self.mesh_pipeline.handle);
+
+    frame.proxy.pushConstants(
+        self.mesh_pipeline.layout,
+        .{ .vertex = true },
+        0,
+        @sizeOf(MeshPushConstants),
+        &MeshPushConstants{
+            .world_matrix = .{
+                .{ 1, 0, 0, 0 },
+                .{ 0, 1, 0, 0 },
+                .{ 0, 0, 1, 0 },
+                .{ 0, 0, 0, 1 },
+            },
+            .vertex_buffer = self.mesh.vertex_buffer_address,
+        },
+    );
+    frame.proxy.bindIndexBuffer(self.mesh.index_buffer.handle, 0, .uint32);
+
+    frame.proxy.drawIndexed(6, 1, 0, 0, 0);
 }

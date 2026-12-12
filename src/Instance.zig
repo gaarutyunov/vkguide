@@ -13,14 +13,12 @@ pub const Options = struct {
     window: *c.struct_GLFWwindow,
 };
 
-proxy: vk.InstanceProxy = undefined,
-surface: vk.SurfaceKHR = undefined,
-debug_messenger: vk.DebugUtilsMessengerEXT = undefined,
+proxy: vk.InstanceProxy,
+surface: vk.SurfaceKHR,
+debug_messenger: vk.DebugUtilsMessengerEXT,
 
 pub fn init(options: Options) !Self {
     const gpa = options.gpa;
-    var self: Self = .{};
-
     try validateLayers(options.base, gpa, options.required_layer_names);
     try validateExtensions(options.base, gpa, options.required_extension_names);
 
@@ -42,14 +40,16 @@ pub fn init(options: Options) !Self {
     }, null);
 
     const vki = try gpa.create(vk.InstanceWrapper);
+    errdefer gpa.destroy(vki);
 
     vki.* = vk.InstanceWrapper.load(
         instance,
         options.base.dispatch.vkGetInstanceProcAddr.?,
     );
-    self.proxy = vk.InstanceProxy.init(instance, vki);
+    const proxy = vk.InstanceProxy.init(instance, vki);
+    errdefer proxy.destroyInstance(null);
 
-    self.debug_messenger = try self.proxy.createDebugUtilsMessengerEXT(&.{
+    const debug_messenger = try proxy.createDebugUtilsMessengerEXT(&.{
         .message_severity = .{
             //.verbose_ext = true,
             //.info_ext = true,
@@ -64,23 +64,29 @@ pub fn init(options: Options) !Self {
         .pfn_user_callback = &debugUtilsMessengerCallback,
         .p_user_data = null,
     }, null);
+    errdefer proxy.destroyDebugUtilsMessengerEXT(debug_messenger, null);
 
-    self.surface = try self.createSurface(options.window);
+    const surface = try createSurface(instance, options.window);
 
-    return self;
+    return .{
+        .debug_messenger = debug_messenger,
+        .proxy = proxy,
+        .surface = surface,
+    };
 }
 
-pub fn deinit(self: Self, gpa: std.mem.Allocator) void {
+pub fn deinit(self: *Self, gpa: std.mem.Allocator) void {
     self.proxy.destroyDebugUtilsMessengerEXT(self.debug_messenger, null);
     self.proxy.destroySurfaceKHR(self.surface, null);
     self.proxy.destroyInstance(null);
     gpa.destroy(self.proxy.wrapper);
+    self.* = undefined;
 }
 
-fn createSurface(self: Self, window: *c.struct_GLFWwindow) !vk.SurfaceKHR {
+fn createSurface(instance: vk.Instance, window: *c.struct_GLFWwindow) !vk.SurfaceKHR {
     var surface: vk.SurfaceKHR = undefined;
     const result: vk.Result = @fromBackingInt(@intCast(c.glfwCreateWindowSurface(
-        @ptrCast(self.proxy.handle),
+        @ptrCast(instance),
         window,
         null,
         @ptrCast(&surface),
