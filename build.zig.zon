@@ -18,6 +18,10 @@
             .url = "git+https://github.com/ocornut/imgui#144727fad6ded3055d388dadc4072c9c25ee1891",
             .hash = "N-V-__8AAF3PiQCq2K6W13KZHTtd1UCAJRJG7v9cfSHVQJMs",
         },
+        .cgltf = .{
+            .url = "git+https://github.com/jkuhlmann/cgltf.git#85cd62382dfea638278962690cf515023f33ed00",
+            .hash = "N-V-__8AAPFuBABIkL_hQBnt6WXcaRM_ZIZEQGvfTnZVGJ0A",
+        },
     },
     .minimum_zig_version = "0.18.0-dev.1452+1261d08ff",
     .paths = .{""},

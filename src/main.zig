@@ -90,3 +90,7 @@ fn glfwErrorCallback(code: c_int, desc: [*c]const u8) callconv(.c) void {
     const log = std.log.scoped(.glfw);
     log.err("{d}: {s}", .{ code, desc });
 }
+
+test "main" {
+    _ = @import("Mesh.zig");
+}

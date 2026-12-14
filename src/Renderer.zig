@@ -11,6 +11,7 @@ const Pipeline = @import("Pipeline.zig");
 const Ui = @import("Ui.zig");
 const Buffer = @import("Buffer.zig");
 const Mesh = @import("Mesh.zig");
+const math = @import("math.zig");
 
 const gradient_color align(@alignOf(u32)) = @embedFile("gradient_color").*;
 const sky align(@alignOf(u32)) = @embedFile("sky").*;
@@ -59,15 +60,15 @@ swapchain: Swapchain,
 frames: []Frame,
 current_frame: u32 = 0,
 image: Image,
+depth_image: Image,
 descriptor_allocator: DescriptorAllocator,
 image_descriptor: vk.DescriptorSet,
 image_descriptor_layout: vk.DescriptorSetLayout,
 extent: vk.Extent2D = .{ .width = 0, .height = 0 },
 effects: []Effect,
-triangle_pipeline: Pipeline,
 selected_effect: i32 = 0,
 ui: Ui,
-mesh: Mesh,
+meshes: []Mesh.Asset,
 mesh_pipeline: Pipeline,
 
 pub fn init(options: Options) !Self {
@@ -107,8 +108,29 @@ pub fn init(options: Options) !Self {
         .format = .r16g16b16a16_sfloat,
         .device = device,
         .instance = instance,
+        .usage = .{
+            .transfer_src = true,
+            .transfer_dst = true,
+            .storage = true,
+            .color_attachment = true,
+        },
     });
     errdefer image.deinit(device);
+
+    var depth_image: Image = try .init(.{
+        .extent = .{
+            .width = options.actual_extent.width,
+            .height = options.actual_extent.height,
+            .depth = 1,
+        },
+        .format = .d32_sfloat,
+        .device = device,
+        .instance = instance,
+        .usage = .{
+            .depth_stencil_attachment = true,
+        },
+    });
+    errdefer depth_image.deinit(device);
 
     const total_frames = swapchain.images.len;
     var frames = try gpa.alloc(Frame, total_frames);
@@ -229,19 +251,6 @@ pub fn init(options: Options) !Self {
         }
     }
 
-    var triangle_pipeline: Pipeline = try .init(.{
-        .device = device,
-        .layouts = &.{},
-        .properties = .{
-            .graphics = .{
-                .fragment_shader = @ptrCast(&colored_triangle_frag),
-                .vertex_shader = @ptrCast(&colored_triangle_vert),
-                .color_attachment_format = image.format,
-            },
-        },
-    });
-    errdefer triangle_pipeline.deinit(device);
-
     var ui: Ui = try .init(.{
         .gpa = gpa,
         .device = device,
@@ -251,19 +260,16 @@ pub fn init(options: Options) !Self {
     });
     errdefer ui.deinit(device);
 
-    var mesh: Mesh = try .init(.{
-        .device = device,
-        .instance = instance,
+    const meshes = try Mesh.loadGltf(@embedFile("assets/basicmesh.glb"), .{
         .gpa = gpa,
-        .indices = &.{ 0, 1, 2, 2, 1, 3 },
-        .vertices = &.{
-            .{ .position = .{ 0.5, -0.5, 0 }, .color = .{ 0, 0, 0, 1 } },
-            .{ .position = .{ 0.5, 0.5, 0 }, .color = .{ 0.5, 0.5, 0.5, 1 } },
-            .{ .position = .{ -0.5, -0.5, 0 }, .color = .{ 1, 0, 0, 1 } },
-            .{ .position = .{ -0.5, 0.5, 0 }, .color = .{ 0, 1, 0, 1 } },
-        },
+        .instance = instance,
+        .device = device,
     });
-    errdefer mesh.deinit(device);
+    errdefer {
+        for (meshes) |*asset| {
+            asset.deinit(gpa, device);
+        }
+    }
 
     var mesh_pipeline: Pipeline = try .init(.{
         .device = device,
@@ -272,6 +278,8 @@ pub fn init(options: Options) !Self {
                 .fragment_shader = @ptrCast(&colored_triangle_frag),
                 .vertex_shader = @ptrCast(&colored_triangle_mesh),
                 .color_attachment_format = image.format,
+                .depth_attachment_format = depth_image.format,
+                .depth_testing_enabled = true,
             },
         },
         .layouts = &.{},
@@ -287,7 +295,6 @@ pub fn init(options: Options) !Self {
 
     return .{
         .device = device,
-        .triangle_pipeline = triangle_pipeline,
         .frames = frames,
         .effects = effects,
         .image_descriptor_layout = image_descriptor_layout,
@@ -295,10 +302,11 @@ pub fn init(options: Options) !Self {
         .swapchain = swapchain,
         .instance = instance,
         .image = image,
+        .depth_image = depth_image,
         .image_descriptor = image_descriptor,
         .ui = ui,
-        .mesh = mesh,
         .mesh_pipeline = mesh_pipeline,
+        .meshes = meshes,
     };
 }
 
@@ -316,13 +324,16 @@ pub fn deinit(self: *Self, gpa: std.mem.Allocator) !void {
     self.device.proxy.destroyDescriptorSetLayout(self.image_descriptor_layout, null);
     self.ui.deinit(self.device);
     self.image.deinit(self.device);
+    self.depth_image.deinit(self.device);
     for (self.effects) |*effect| {
         effect.pipeline.deinit(self.device);
     }
     gpa.free(self.effects);
-    self.mesh.deinit(self.device);
-    self.triangle_pipeline.deinit(self.device);
     self.mesh_pipeline.deinit(self.device);
+    for (self.meshes) |*asset| {
+        asset.deinit(gpa, self.device);
+    }
+    gpa.free(self.meshes);
     self.device.deinit(gpa);
     self.instance.deinit(gpa);
     self.* = undefined;
@@ -380,6 +391,12 @@ pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
             self.image.image,
             .general,
             .color_attachment_optimal,
+            self.device.graphics_queue.family,
+        );
+        frame.transitionImage(
+            self.depth_image.image,
+            .undefined,
+            .depth_attachment_optimal,
             self.device.graphics_queue.family,
         );
 
@@ -482,10 +499,24 @@ fn drawGeometry(self: *Self, frame: Frame) void {
                 .store_op = .store,
             },
         },
+        .p_depth_attachment = &vk.RenderingAttachmentInfo{
+            .image_layout = .depth_attachment_optimal,
+            .image_view = self.depth_image.view,
+            .load_op = .clear,
+            .clear_value = .{
+                .depth_stencil = .{
+                    .depth = 0,
+                    .stencil = 0,
+                },
+            },
+            .resolve_image_layout = .depth_attachment_optimal,
+            .resolve_mode = .{},
+            .store_op = .store,
+        },
     });
     defer frame.proxy.endRendering();
 
-    frame.proxy.bindPipeline(.graphics, self.triangle_pipeline.handle);
+    frame.proxy.bindPipeline(.graphics, self.mesh_pipeline.handle);
 
     frame.proxy.setViewport(0, &.{
         .{
@@ -505,9 +536,21 @@ fn drawGeometry(self: *Self, frame: Frame) void {
         },
     });
 
-    frame.proxy.draw(3, 1, 0, 0);
-
-    frame.proxy.bindPipeline(.graphics, self.mesh_pipeline.handle);
+    const model = math.identity();
+    const view = math.lookAtRh(
+        .{ 0, 0, 5, 1 },
+        .{ 0, 0, 0, 1 },
+        .{ 0, 1, 0, 0 },
+    );
+    var projection = math.perspectiveFovRh(
+        std.math.degreesToRadians(70),
+        @as(f32, @floatFromInt(self.extent.width)) /
+            @as(f32, @floatFromInt(self.extent.height)),
+        10000,
+        0.1,
+    );
+    projection[1][1] *= -1;
+    const world_matrix = math.mul(math.mul(model, view), projection);
 
     frame.proxy.pushConstants(
         self.mesh_pipeline.layout,
@@ -516,15 +559,21 @@ fn drawGeometry(self: *Self, frame: Frame) void {
         @sizeOf(MeshPushConstants),
         &MeshPushConstants{
             .world_matrix = .{
-                .{ 1, 0, 0, 0 },
-                .{ 0, 1, 0, 0 },
-                .{ 0, 0, 1, 0 },
-                .{ 0, 0, 0, 1 },
+                world_matrix[0],
+                world_matrix[1],
+                world_matrix[2],
+                world_matrix[3],
             },
-            .vertex_buffer = self.mesh.vertex_buffer_address,
+            .vertex_buffer = self.meshes[2].mesh.vertex_buffer_address,
         },
     );
-    frame.proxy.bindIndexBuffer(self.mesh.index_buffer.handle, 0, .uint32);
+    frame.proxy.bindIndexBuffer(self.meshes[2].mesh.index_buffer.handle, 0, .uint32);
 
-    frame.proxy.drawIndexed(6, 1, 0, 0, 0);
+    frame.proxy.drawIndexed(
+        self.meshes[2].surfaces[0].count,
+        1,
+        self.meshes[2].surfaces[0].start_index,
+        0,
+        0,
+    );
 }

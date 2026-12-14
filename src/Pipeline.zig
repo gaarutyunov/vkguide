@@ -20,6 +20,7 @@ pub const Options = struct {
             front_face: vk.FrontFace = .clockwise,
             color_attachment_format: vk.Format,
             depth_attachment_format: vk.Format = .undefined,
+            depth_testing_enabled: bool = false,
         },
     },
     push_constants: []const vk.PushConstantRange = &.{},
@@ -163,6 +164,20 @@ pub fn init(options: Options) !Self {
                     },
                     .subpass = 0,
                     .p_vertex_input_state = &.{},
+                    .p_depth_stencil_state = if (properties.depth_testing_enabled)
+                        &.{
+                            .depth_test_enable = .true,
+                            .depth_write_enable = .true,
+                            .depth_compare_op = .greater_or_equal,
+                            .depth_bounds_test_enable = .false,
+                            .stencil_test_enable = .false,
+                            .front = std.mem.zeroes(vk.StencilOpState),
+                            .back = std.mem.zeroes(vk.StencilOpState),
+                            .min_depth_bounds = 0,
+                            .max_depth_bounds = 1,
+                        }
+                    else
+                        null,
                 },
             }, null, &pipelines);
 

@@ -11,6 +11,7 @@ pub fn build(b: *std.Build) void {
     });
 
     const imgui = addImgui(b, target, optimize, vulkan_headers.path("include"));
+    const cgltf = addCgltf(b, target, optimize);
 
     const translate = b.addTranslateC(.{
         .optimize = optimize,
@@ -26,13 +27,15 @@ pub fn build(b: *std.Build) void {
             \\#define CIMGUI_USE_VULKAN
             \\#include <cimgui.h>
             \\#include <cimgui_impl.h>
+            \\#include <cgltf.h>
             ,
         ),
     });
 
     translate.linkSystemLibrary("glfw3", .{});
     translate.addSystemIncludePath(vulkan_headers.path("include"));
-    translate.addIncludePath(imgui.include_dir);
+    translate.addIncludePath(imgui.include);
+    translate.addIncludePath(cgltf.include);
 
     const translate_mod = translate.createModule();
 
@@ -136,6 +139,7 @@ pub fn build(b: *std.Build) void {
     });
     main_mod.linkSystemLibrary("glfw3", .{});
     main_mod.linkLibrary(imgui.lib);
+    main_mod.linkLibrary(cgltf.lib);
 
     const main_exe = b.addExecutable(.{
         .name = "vkguide",
@@ -147,19 +151,62 @@ pub fn build(b: *std.Build) void {
 
     const run_step = b.step("run", "Run vkguide");
     run_step.dependOn(&run_exe.step);
+
+    const test_exe = b.addTest(.{
+        .name = "test",
+        .root_module = main_mod,
+    });
+
+    const run_tests = b.addRunArtifact(test_exe);
+    const test_step = b.step("test", "Run tests");
+    test_step.dependOn(&run_tests.step);
 }
 
-const Imgui = struct {
+const Library = struct {
     lib: *std.Build.Step.Compile,
-    include_dir: std.Build.LazyPath,
+    include: std.Build.LazyPath,
 };
+
+fn addCgltf(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+) Library {
+    const dep = b.dependency("cgltf", .{});
+
+    const source = b.addWriteFiles();
+    const impl = source.add(
+        "cgltf_impl.c",
+        "#define CGLTF_IMPLEMENTATION\n#include <cgltf.h>",
+    );
+    _ = source.addCopyFile(dep.path("cgltf.h"), "cgltf.h");
+    const root = source.getDirectory();
+
+    const mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+    });
+    mod.addIncludePath(root);
+    mod.addCSourceFile(.{
+        .file = impl,
+    });
+
+    return .{
+        .lib = b.addLibrary(.{
+            .name = "cgltf",
+            .root_module = mod,
+            .linkage = .static,
+        }),
+        .include = root,
+    };
+}
 
 fn addImgui(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     vulkan_include: std.Build.LazyPath,
-) Imgui {
+) Library {
     const cimgui_dep = b.dependency("cimgui", .{});
     const imgui_dep = b.dependency("imgui", .{});
 
@@ -214,7 +261,7 @@ fn addImgui(
             .linkage = .static,
             .root_module = imgui_mod,
         }),
-        .include_dir = imgui_root,
+        .include = imgui_root,
     };
 }
 

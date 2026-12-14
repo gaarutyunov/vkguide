@@ -12,6 +12,7 @@ pub const Options = struct {
     extent: vk.Extent3D,
     device: Device,
     instance: Instance,
+    usage: vk.ImageUsageFlags,
 };
 
 image: vk.Image,
@@ -34,12 +35,7 @@ pub fn init(options: Options) !Self {
         .array_layers = 1,
         .samples = .{ .@"1" = true },
         .tiling = .optimal,
-        .usage = .{
-            .transfer_src = true,
-            .transfer_dst = true,
-            .storage = true,
-            .color_attachment = true,
-        },
+        .usage = options.usage,
         .image_type = .@"2d",
         .sharing_mode = sharing_mode,
         .initial_layout = .undefined,
@@ -67,7 +63,10 @@ pub fn init(options: Options) !Self {
             .a = .identity,
         },
         .subresource_range = .{
-            .aspect_mask = .{ .color = true },
+            .aspect_mask = vk.ImageAspectFlags{
+                .color = !options.usage.depth_stencil_attachment,
+                .depth = options.usage.depth_stencil_attachment,
+            },
             .base_mip_level = 0,
             .level_count = 1,
             .base_array_layer = 0,
@@ -81,7 +80,7 @@ pub fn init(options: Options) !Self {
             .height = options.extent.height,
             .depth = 1,
         },
-        .format = .r16g16b16a16_sfloat,
+        .format = options.format,
         .image = image,
         .view = view,
         .memory = memory,

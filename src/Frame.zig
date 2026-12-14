@@ -134,7 +134,8 @@ pub fn transitionImage(
                 .new_layout = new_layout,
                 .subresource_range = .{
                     .aspect_mask = .{
-                        .color = true,
+                        .color = new_layout != .depth_attachment_optimal,
+                        .depth = new_layout == .depth_attachment_optimal,
                     },
                     .level_count = vk.REMAINING_MIP_LEVELS,
                     .base_mip_level = 0,
