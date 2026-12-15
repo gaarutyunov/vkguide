@@ -64,7 +64,7 @@ pub const PresentOptions = struct {
 };
 
 pub fn present(self: Self, options: PresentOptions) !void {
-    _ = try self.proxy.presentKHR(
+    const res = try self.proxy.presentKHR(
         &.{
             .p_swapchains = &.{options.swapchain},
             .swapchain_count = 1,
@@ -73,4 +73,7 @@ pub fn present(self: Self, options: PresentOptions) !void {
             .p_image_indices = &.{options.image_index},
         },
     );
+    if (res == .suboptimal_khr) {
+        return error.SuboptimalKHR;
+    }
 }

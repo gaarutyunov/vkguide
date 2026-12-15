@@ -31,6 +31,7 @@ pub const Options = struct {
     required_device_extensions: [][*c]const u8,
     required_instance_extensions: [][*c]const u8,
     base: *const vk.BaseWrapper,
+    resolution: ?vk.Extent2D = null,
 };
 
 const Vec4 = [4]f32;
@@ -67,6 +68,7 @@ image_descriptor_layout: vk.DescriptorSetLayout,
 extent: vk.Extent2D = .{ .width = 0, .height = 0 },
 effects: []Effect,
 selected_effect: i32 = 0,
+render_scale: f32 = 1,
 ui: Ui,
 meshes: []Mesh.Asset,
 mesh_pipeline: Pipeline,
@@ -99,10 +101,12 @@ pub fn init(options: Options) !Self {
     });
     errdefer swapchain.deinit(gpa, device);
 
+    const resolution = options.resolution orelse options.actual_extent;
+
     var image: Image = try .init(.{
         .extent = .{
-            .width = options.actual_extent.width,
-            .height = options.actual_extent.height,
+            .width = resolution.width,
+            .height = resolution.height,
             .depth = 1,
         },
         .format = .r16g16b16a16_sfloat,
@@ -119,8 +123,8 @@ pub fn init(options: Options) !Self {
 
     var depth_image: Image = try .init(.{
         .extent = .{
-            .width = options.actual_extent.width,
-            .height = options.actual_extent.height,
+            .width = resolution.width,
+            .height = resolution.height,
             .depth = 1,
         },
         .format = .d32_sfloat,
@@ -280,6 +284,7 @@ pub fn init(options: Options) !Self {
                 .color_attachment_format = image.format,
                 .depth_attachment_format = depth_image.format,
                 .depth_testing_enabled = true,
+                .blend_kind = .additive,
             },
         },
         .layouts = &.{},
@@ -348,6 +353,12 @@ pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
     defer gpa.free(text);
     Ui.render(&.{
         .text(text),
+        .sliderFloat(
+            "Render Scale",
+            &self.render_scale,
+            0.3,
+            1,
+        ),
         .sliderInt(
             "Effect index",
             &self.selected_effect,
@@ -369,9 +380,16 @@ pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
         frame.swapchain_semaphor,
         .null,
     );
+    const needs_resize = res.result == .suboptimal_khr;
 
-    self.extent.width = self.image.extent.width;
-    self.extent.height = self.image.extent.height;
+    self.extent.width = @trunc(
+        @as(f32, @floatFromInt(@min(self.image.extent.width, self.swapchain.extent.width))) *
+            self.render_scale,
+    );
+    self.extent.height = @trunc(
+        @as(f32, @floatFromInt(@min(self.image.extent.height, self.swapchain.extent.height))) *
+            self.render_scale,
+    );
 
     const image_index = res.image_index;
 
@@ -451,6 +469,22 @@ pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
     });
 
     self.current_frame += 1;
+    if (needs_resize) {
+        return error.SuboptimalKHR;
+    }
+}
+
+pub fn resize(self: *Self, gpa: std.mem.Allocator, extent: vk.Extent2D) !void {
+    try self.device.proxy.deviceWaitIdle();
+
+    self.swapchain.deinit(gpa, self.device);
+
+    self.swapchain = try .init(.{
+        .gpa = gpa,
+        .instance = self.instance,
+        .device = self.device,
+        .actual_extent = extent,
+    });
 }
 
 fn drawBackground(self: *Self, frame: Frame, selected_effect: *const Effect) void {

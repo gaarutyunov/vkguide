@@ -120,6 +120,12 @@ pub const Widget = union(enum) {
         value: []const u8,
     },
     input: union(enum) {
+        slider_float: struct {
+            label: []const u8,
+            binding: *f32,
+            min: f32,
+            max: f32,
+        },
         slider_int: struct {
             label: []const u8,
             binding: *i32,
@@ -134,6 +140,19 @@ pub const Widget = union(enum) {
 
     pub fn text(value: []const u8) Widget {
         return .{ .txt = .{ .value = value } };
+    }
+
+    pub fn sliderFloat(label: []const u8, binding: *f32, min: f32, max: f32) Widget {
+        return .{
+            .input = .{
+                .slider_float = .{
+                    .binding = binding,
+                    .label = label,
+                    .min = min,
+                    .max = max,
+                },
+            },
+        };
     }
 
     pub fn sliderInt(label: []const u8, binding: *i32, min: i32, max: i32) Widget {
@@ -167,20 +186,30 @@ pub fn render(widgets: []const Widget) void {
             switch (widget) {
                 .txt => |txt| _ = c.igText(@ptrCast(txt.value.ptr)),
                 .input => |inp| switch (inp) {
-                    .slider_int => |int| {
-                        _ = c.igSliderInt(
-                            @ptrCast(int.label.ptr),
-                            @ptrCast(@constCast(int.binding)),
-                            int.min,
-                            int.max,
+                    .slider_float => |wgt| {
+                        _ = c.igSliderFloat(
+                            @ptrCast(wgt.label.ptr),
+                            @ptrCast(@constCast(wgt.binding)),
+                            wgt.min,
+                            wgt.max,
                             @ptrCast(@as(?*anyopaque, null)),
                             0,
                         );
                     },
-                    .input_float4 => |if4| {
+                    .slider_int => |wgt| {
+                        _ = c.igSliderInt(
+                            @ptrCast(wgt.label.ptr),
+                            @ptrCast(@constCast(wgt.binding)),
+                            wgt.min,
+                            wgt.max,
+                            @ptrCast(@as(?*anyopaque, null)),
+                            0,
+                        );
+                    },
+                    .input_float4 => |wgt| {
                         _ = c.igInputFloat4(
-                            @ptrCast(if4.label.ptr),
-                            @ptrCast(@constCast(if4.binding)),
+                            @ptrCast(wgt.label.ptr),
+                            @ptrCast(@constCast(wgt.binding)),
                             @ptrCast(@as(?*anyopaque, null)),
                             0,
                         );
