@@ -4,41 +4,20 @@ const Device = @import("Device.zig");
 
 const Self = @This();
 
-pub const Ratio = struct {
-    descriptor_type: vk.DescriptorType,
-    ratio: f32,
-};
-
 pub const Options = struct {
-    gpa: std.mem.Allocator,
     device: Device,
     max_sets: u32,
-    ratios: []const Ratio,
+    pool_sizes: []const vk.DescriptorPoolSize,
     flags: vk.DescriptorPoolCreateFlags = .{},
 };
 
 pool: vk.DescriptorPool,
 
 pub fn init(options: Options) !Self {
-    const gpa = options.gpa;
-
-    var list: std.ArrayList(vk.DescriptorPoolSize) = try .initCapacity(
-        gpa,
-        options.ratios.len,
-    );
-    defer list.deinit(gpa);
-
-    for (options.ratios) |ratio| {
-        list.appendAssumeCapacity(.{
-            .descriptor_count = @trunc(ratio.ratio * @as(f32, @floatFromInt(options.max_sets))),
-            .type = ratio.descriptor_type,
-        });
-    }
-
     const pool = try options.device.proxy.createDescriptorPool(&.{
         .max_sets = options.max_sets,
-        .p_pool_sizes = @ptrCast(list.items.ptr),
-        .pool_size_count = @intCast(list.items.len),
+        .p_pool_sizes = @ptrCast(options.pool_sizes.ptr),
+        .pool_size_count = @intCast(options.pool_sizes.len),
         .flags = options.flags,
     }, null);
 
@@ -47,16 +26,34 @@ pub fn init(options: Options) !Self {
     };
 }
 
-pub fn alloc(self: Self, device: Device, layout: vk.DescriptorSetLayout) !vk.DescriptorSet {
-    var descriptors: [1]vk.DescriptorSet = undefined;
+pub const AllocOptions = struct {
+    device: Device,
+    layout: vk.DescriptorSetLayout,
+    variable_count: []const u32 = &.{},
+};
+
+pub fn alloc(
+    self: Self,
+    options: AllocOptions,
+) !vk.DescriptorSet {
+    const device = options.device;
+    const layout = options.layout;
+    var descriptor: vk.DescriptorSet = undefined;
 
     try device.proxy.allocateDescriptorSets(&.{
         .descriptor_pool = self.pool,
         .descriptor_set_count = 1,
         .p_set_layouts = @ptrCast(&[_]vk.DescriptorSetLayout{layout}),
-    }, @ptrCast(&descriptors));
+        .p_next = if (options.variable_count.len != 0)
+            @ptrCast(&vk.DescriptorSetVariableDescriptorCountAllocateInfoEXT{
+                .descriptor_set_count = @intCast(options.variable_count.len),
+                .p_descriptor_counts = @ptrCast(options.variable_count.ptr),
+            })
+        else
+            null,
+    }, @ptrCast(&descriptor));
 
-    return descriptors[0];
+    return descriptor;
 }
 
 pub fn reset(self: Self, device: Device) void {

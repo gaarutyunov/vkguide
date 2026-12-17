@@ -17,6 +17,7 @@ pub const Options = struct {
 };
 
 handle: vk.DeviceMemory,
+mapped: ?*anyopaque = null,
 size: usize,
 
 pub fn init(options: Options) !Self {
@@ -46,6 +47,13 @@ pub fn init(options: Options) !Self {
     }
 
     return .{ .handle = handle, .size = mem_req.size };
+}
+
+pub fn map(self: *Self, device: Device) !*anyopaque {
+    return self.mapped orelse {
+        self.mapped = try device.proxy.mapMemory(self.handle, 0, self.size, .{});
+        return self.mapped.?;
+    };
 }
 
 pub fn deinit(self: *Self, device: Device) void {

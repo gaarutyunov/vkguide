@@ -4715,3 +4715,29 @@ pub const util = struct {
 // ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ------------------------------------------------------------------------------
+
+fn floatToUnorm(comptime T: type, value: f32) T {
+    const max_val: f32 = @floatFromInt(std.math.maxInt(T));
+    const clamped = std.math.clamp(value, 0.0, 1.0);
+    return @intFromFloat(@round(clamped * max_val));
+}
+
+pub fn packUnorm4x8(v: anytype) u32 {
+    comptime {
+        const T = @TypeOf(v);
+        const Ti = @typeInfo(T);
+        assert(std.meta.activeTag(Ti) == .array or std.meta.activeTag(Ti) == .vector);
+    }
+    const Packed = bitpack struct(u32) {
+        x: u8,
+        y: u8,
+        z: u8,
+        w: u8,
+    };
+    return @bitCast(Packed{
+        .x = floatToUnorm(u8, v[0]),
+        .y = floatToUnorm(u8, v[1]),
+        .z = floatToUnorm(u8, v[2]),
+        .w = floatToUnorm(u8, v[3]),
+    });
+}

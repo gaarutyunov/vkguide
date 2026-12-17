@@ -56,6 +56,7 @@ pub fn main(init: std.process.Init) !void {
     const actual_extent = getWindowSize(window);
 
     const extensions = try extension_names.toOwnedSlice(gpa);
+    errdefer gpa.free(extensions);
     var renderer: Renderer = try .init(.{
         .name = "VkGuide",
         .gpa = gpa,

@@ -47,6 +47,7 @@ pub fn build(b: *std.Build) void {
         .cpu_features_add = std.Target.spirv.featureSet(&.{
             .image_query,
             .int64,
+            .runtime_descriptor_array,
         }),
     });
 
@@ -133,6 +134,26 @@ pub fn build(b: *std.Build) void {
                     spirv_target,
                     &.{.{ .name = "types", .module = root_module }},
                     null,
+                ),
+            },
+            .{
+                .name = "texture_mesh_vert",
+                .module = compileShader(
+                    b,
+                    "texture_mesh",
+                    spirv_target,
+                    &.{.{ .name = "types", .module = root_module }},
+                    vert_config,
+                ),
+            },
+            .{
+                .name = "texture_mesh_frag",
+                .module = compileShader(
+                    b,
+                    "texture_mesh",
+                    spirv_target,
+                    &.{.{ .name = "types", .module = root_module }},
+                    frag_config,
                 ),
             },
         },

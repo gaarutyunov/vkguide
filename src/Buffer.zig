@@ -51,6 +51,34 @@ pub fn init(options: Options) !Buffer {
     };
 }
 
+pub const WriteToOptions = struct {
+    device: Device,
+    descriptor: vk.DescriptorSet,
+    descriptor_type: vk.DescriptorType,
+    size: u32,
+    offset: u32 = 0,
+    binding: u32 = 0,
+};
+
+pub fn writeTo(self: Buffer, options: WriteToOptions) void {
+    options.device.proxy.updateDescriptorSets(&.{
+        .{
+            .descriptor_count = 1,
+            .descriptor_type = options.descriptor_type,
+            .dst_set = options.descriptor,
+            .dst_array_element = 0,
+            .dst_binding = options.binding,
+            .p_buffer_info = &.{
+                .{
+                    .offset = options.offset,
+                    .buffer = self.handle,
+                    .range = options.size,
+                },
+            },
+        },
+    }, null);
+}
+
 pub fn deinit(self: *Buffer, device: Device) void {
     device.proxy.destroyBuffer(self.handle, null);
     self.memory.deinit(device);
@@ -91,12 +119,7 @@ pub const Writer = struct {
         });
         errdefer staging_buffer.deinit(options.device);
 
-        const ptr: [*]volatile u8 = @ptrCast(@alignCast(try options.device.proxy.mapMemory(
-            staging_buffer.memory.handle,
-            0,
-            staging_buffer.memory.size,
-            .{},
-        )));
+        const ptr: [*]volatile u8 = @ptrCast(@alignCast(try staging_buffer.memory.map(options.device)));
 
         const buffer = ptr[0..staging_buffer.memory.size];
 

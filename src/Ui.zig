@@ -21,52 +21,51 @@ descriptor_allocator: DescriptorAllocator,
 pub fn init(options: Options) !Self {
     const self: Self = .{
         .descriptor_allocator = try .init(.{
-            .gpa = options.gpa,
             .max_sets = 1000,
-            .ratios = &.{
+            .pool_sizes = &.{
                 .{
-                    .descriptor_type = .sampler,
-                    .ratio = 1.0,
+                    .type = .sampler,
+                    .descriptor_count = 1000,
                 },
                 .{
-                    .descriptor_type = .combined_image_sampler,
-                    .ratio = 1.0,
+                    .type = .combined_image_sampler,
+                    .descriptor_count = 1000,
                 },
                 .{
-                    .descriptor_type = .sampled_image,
-                    .ratio = 1.0,
+                    .type = .sampled_image,
+                    .descriptor_count = 1000,
                 },
                 .{
-                    .descriptor_type = .storage_image,
-                    .ratio = 1.0,
+                    .type = .storage_image,
+                    .descriptor_count = 1000,
                 },
                 .{
-                    .descriptor_type = .uniform_texel_buffer,
-                    .ratio = 1.0,
+                    .type = .uniform_texel_buffer,
+                    .descriptor_count = 1000,
                 },
                 .{
-                    .descriptor_type = .storage_texel_buffer,
-                    .ratio = 1.0,
+                    .type = .storage_texel_buffer,
+                    .descriptor_count = 1000,
                 },
                 .{
-                    .descriptor_type = .uniform_buffer,
-                    .ratio = 1.0,
+                    .type = .uniform_buffer,
+                    .descriptor_count = 1000,
                 },
                 .{
-                    .descriptor_type = .storage_buffer,
-                    .ratio = 1.0,
+                    .type = .storage_buffer,
+                    .descriptor_count = 1000,
                 },
                 .{
-                    .descriptor_type = .uniform_buffer_dynamic,
-                    .ratio = 1.0,
+                    .type = .uniform_buffer_dynamic,
+                    .descriptor_count = 1000,
                 },
                 .{
-                    .descriptor_type = .storage_buffer_dynamic,
-                    .ratio = 1.0,
+                    .type = .storage_buffer_dynamic,
+                    .descriptor_count = 1000,
                 },
                 .{
-                    .descriptor_type = .input_attachment,
-                    .ratio = 1.0,
+                    .type = .input_attachment,
+                    .descriptor_count = 1000,
                 },
             },
             .device = options.device,

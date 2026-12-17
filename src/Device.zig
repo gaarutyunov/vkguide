@@ -245,6 +245,9 @@ fn initCandidate(
             .synchronization_2 = .true,
             .p_next = @ptrCast(@constCast(&vk.PhysicalDeviceVulkan12Features{
                 .buffer_device_address = .true,
+                .descriptor_indexing = .true,
+                .runtime_descriptor_array = .true,
+                .descriptor_binding_variable_descriptor_count = .true,
             })),
         },
         .p_enabled_features = &vk.PhysicalDeviceFeatures{
