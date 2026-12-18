@@ -47,16 +47,15 @@ const Vec4 = @Vector(4, f32);
 const uv = param("uv", Vec2, 0, false);
 const texture_index = param("texture_index", u32, 1, true);
 
-const data = @extern(*addrspace(.uniform) const types.SceneData, .{
+const data = @extern(*addrspace(.storage_buffer) const types.SceneData, .{
     .name = "scene_data",
     .decoration = .{ .descriptor = .{ .set = 0, .binding = 0 } },
 });
 
-fn mulMat4Vec4(m: [4]types.Vec4Struct, v: Vec4) Vec4 {
+fn mulMat4Vec4(m: types.Mat4, v: Vec4) Vec4 {
     var r: Vec4 = @splat(0);
     inline for (0..4) |i| {
-        const col_s = m[i];
-        const col: Vec4 = .{ col_s.x, col_s.y, col_s.z, col_s.w };
+        const col: Vec4 = m[i];
         r += col * @as(Vec4, @splat(v[i]));
     }
     return r;

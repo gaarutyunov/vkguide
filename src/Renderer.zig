@@ -37,11 +37,10 @@ pub const Options = struct {
 };
 
 const Vec4 = [4]f32;
-pub const Vec4Struct = extern struct { x: f32, y: f32, z: f32, w: f32 };
-const Mat4 = [4]Vec4Struct;
+pub const Mat4 = [4]Vec4;
 
 pub const SceneData = extern struct {
-    world_matrix: Mat4,
+    world_matrix: [4]Vec4,
     vertex_buffer: u64,
     texture_index: u32,
 };
@@ -56,7 +55,6 @@ pub const PushConstants = extern struct {
 pub const MeshPushConstants = extern struct {
     world_matrix: Mat4,
     vertex_buffer: usize,
-    texture_id: usize,
 };
 
 const Effect = struct {
@@ -217,7 +215,7 @@ pub fn init(options: Options) !Self {
                 .descriptor_count = 1000,
             },
             .{
-                .type = .uniform_buffer,
+                .type = .storage_buffer,
                 .descriptor_count = 1000,
             },
         },
@@ -232,7 +230,7 @@ pub fn init(options: Options) !Self {
         .binding_count = 2,
         .p_bindings = &.{
             .{
-                .descriptor_type = .uniform_buffer,
+                .descriptor_type = .storage_buffer,
                 .descriptor_count = 1,
                 .binding = 0,
                 .stage_flags = .{ .vertex = true },
@@ -286,7 +284,7 @@ pub fn init(options: Options) !Self {
 
         device.proxy.updateDescriptorSets(&.{
             .{
-                .descriptor_type = .uniform_buffer,
+                .descriptor_type = .storage_buffer,
                 .descriptor_count = 1,
                 .dst_array_element = 0,
                 .dst_binding = 0,
@@ -602,12 +600,14 @@ pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
         );
         projection[1][1] *= -1;
         const world_matrix = math.mul(math.mul(model, view), projection);
-        var world_matrix_struct: Mat4 = undefined;
-        for (world_matrix, 0..) |col, i| {
-            world_matrix_struct[i] = .{ .x = col[0], .y = col[1], .z = col[2], .w = col[3] };
-        }
+
         const scene_data: SceneData = .{
-            .world_matrix = world_matrix_struct,
+            .world_matrix = .{
+                world_matrix[0],
+                world_matrix[1],
+                world_matrix[2],
+                world_matrix[3],
+            },
             .texture_index = @intCast(self.selected_texture),
             .vertex_buffer = self.meshes[2].mesh.vertex_buffer.getDeviceAddress(self.device),
         };

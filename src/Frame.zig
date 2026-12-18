@@ -62,11 +62,11 @@ pub fn init(options: Options) !Self {
     );
     errdefer device.proxy.destroySemaphore(render_semaphore, null);
 
-    var buffer: Buffer = try .init(Buffer.Options{
+    var buffer: Buffer = try .init(.{
         .instance = options.instance,
         .device = options.device,
         .memory = .{ .host_visible = true, .host_coherent = true },
-        .usage = .{ .uniform_buffer = true },
+        .usage = .{ .storage_buffer = true },
         .size = options.buffer_size,
     });
     errdefer buffer.deinit(device);
