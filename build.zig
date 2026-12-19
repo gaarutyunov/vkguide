@@ -57,6 +57,12 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const math_module = b.createModule(.{
+        .root_source_file = b.path("src/math.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     const vert_config = b.addOptions();
     const frag_config = b.addOptions();
     const Stage = enum { frag, vert };
@@ -68,14 +74,9 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{
-                .name = "c",
-                .module = translate_mod,
-            },
-            .{
-                .name = "vulkan",
-                .module = vulkan.module("vulkan-zig"),
-            },
+            .{ .name = "c", .module = translate_mod },
+            .{ .name = "vulkan", .module = vulkan.module("vulkan-zig") },
+            .{ .name = "math", .module = math_module },
             .{
                 .name = "gradient_color",
                 .module = compileShader(
@@ -127,32 +128,28 @@ pub fn build(b: *std.Build) void {
                 ),
             },
             .{
-                .name = "colored_triangle_mesh",
+                .name = "mesh_vert",
                 .module = compileShader(
                     b,
-                    "colored_triangle_mesh",
+                    "mesh",
                     spirv_target,
-                    &.{.{ .name = "types", .module = root_module }},
-                    null,
-                ),
-            },
-            .{
-                .name = "texture_mesh_vert",
-                .module = compileShader(
-                    b,
-                    "texture_mesh",
-                    spirv_target,
-                    &.{.{ .name = "types", .module = root_module }},
+                    &.{
+                        .{ .name = "types", .module = root_module },
+                        .{ .name = "math", .module = math_module },
+                    },
                     vert_config,
                 ),
             },
             .{
-                .name = "texture_mesh_frag",
+                .name = "mesh_frag",
                 .module = compileShader(
                     b,
-                    "texture_mesh",
+                    "mesh",
                     spirv_target,
-                    &.{.{ .name = "types", .module = root_module }},
+                    &.{
+                        .{ .name = "types", .module = root_module },
+                        .{ .name = "math", .module = math_module },
+                    },
                     frag_config,
                 ),
             },

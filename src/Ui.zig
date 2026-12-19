@@ -116,7 +116,8 @@ pub fn deinit(self: *Self, device: Device) void {
 
 pub const Widget = union(enum) {
     txt: struct {
-        value: []const u8,
+        fmt: []const u8,
+        args: []const u8,
     },
     input: union(enum) {
         slider_float: struct {
@@ -137,8 +138,8 @@ pub const Widget = union(enum) {
         },
     },
 
-    pub fn text(value: []const u8) Widget {
-        return .{ .txt = .{ .value = value } };
+    pub fn text(fmt: []const u8, args: []const u8) Widget {
+        return .{ .txt = .{ .fmt = fmt, .args = args } };
     }
 
     pub fn sliderFloat(label: []const u8, binding: *f32, min: f32, max: f32) Widget {
@@ -183,7 +184,10 @@ pub fn render(widgets: []const Widget) void {
     if (c.igBegin("background", @ptrCast(@as(?*anyopaque, null)), 0)) {
         for (widgets) |widget| {
             switch (widget) {
-                .txt => |txt| _ = c.igText(@ptrCast(txt.value.ptr)),
+                .txt => |txt| _ = c.igTextV(
+                    @ptrCast(txt.fmt.ptr),
+                    @ptrCast(@alignCast(@constCast(txt.args.ptr))),
+                ),
                 .input => |inp| switch (inp) {
                     .slider_float => |wgt| {
                         _ = c.igSliderFloat(

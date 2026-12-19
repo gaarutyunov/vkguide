@@ -11,16 +11,13 @@ const Pipeline = @import("Pipeline.zig");
 const Ui = @import("Ui.zig");
 const Buffer = @import("Buffer.zig");
 const Mesh = @import("Mesh.zig");
-const math = @import("math.zig");
+const math = @import("math");
 
 const gradient_color align(@alignOf(u32)) = @embedFile("gradient_color").*;
 const sky align(@alignOf(u32)) = @embedFile("sky").*;
 const gradient_grid align(@alignOf(u32)) = @embedFile("gradient_grid").*;
-const colored_triangle_vert align(@alignOf(u32)) = @embedFile("colored_triangle_vert").*;
-const colored_triangle_frag align(@alignOf(u32)) = @embedFile("colored_triangle_frag").*;
-const colored_triangle_mesh align(@alignOf(u32)) = @embedFile("colored_triangle_mesh").*;
-const texture_mesh_vert align(@alignOf(u32)) = @embedFile("texture_mesh_vert").*;
-const texture_mesh_frag align(@alignOf(u32)) = @embedFile("texture_mesh_frag").*;
+const mesh_vert align(@alignOf(u32)) = @embedFile("mesh_vert").*;
+const mesh_frag align(@alignOf(u32)) = @embedFile("mesh_frag").*;
 
 const Self = @This();
 
@@ -37,30 +34,26 @@ pub const Options = struct {
 };
 
 const Vec4 = [4]f32;
-pub const Mat4 = [4]Vec4;
+pub const Mat4 = [16]f32;
 
 pub const SceneData = extern struct {
-    world_matrix: [4]Vec4,
+    world_matrix: Mat4,
+    ambient_color: Vec4,
+    sunlight_color: Vec4,
+    sunlight_direction: Vec4,
     vertex_buffer: u64,
+    data_buffer: u64,
+    effect_index: u32,
+    material_index: u32,
+    material_offset: u32,
     texture_index: u32,
 };
 
-pub const PushConstants = extern struct {
+pub const Data = extern struct {
     data1: Vec4 = @splat(0),
     data2: Vec4 = @splat(0),
     data3: Vec4 = @splat(0),
     data4: Vec4 = @splat(0),
-};
-
-pub const MeshPushConstants = extern struct {
-    world_matrix: Mat4,
-    vertex_buffer: usize,
-};
-
-const Effect = struct {
-    name: []const u8,
-    pipeline: Pipeline,
-    data: PushConstants = .{},
 };
 
 instance: Instance,
@@ -71,18 +64,22 @@ current_frame: u32 = 0,
 image: Image,
 depth_image: Image,
 descriptor_allocator: DescriptorAllocator,
-image_descriptor: vk.DescriptorSet,
-image_layout: vk.DescriptorSetLayout,
-scene_layout: vk.DescriptorSetLayout,
+effect_layout: vk.DescriptorSetLayout,
+mesh_layout: vk.DescriptorSetLayout,
 extent: vk.Extent2D = .{ .width = 0, .height = 0 },
-effects: []Effect,
-selected_effect: i32 = 0,
-selected_texture: i32 = 3,
 render_scale: f32 = 1,
 ui: Ui,
 meshes: []Mesh.Asset,
+selected_mesh: i32 = 2,
+pipelines: []Pipeline,
+data: []const Data,
+data_buffer: Buffer,
+effects_count: u32 = 3,
+selected_effect: i32 = 0,
+materials_count: u32 = 2,
+selected_material: i32 = 0,
 textures: []Image,
-mesh_pipeline: Pipeline,
+selected_texture: i32 = 3,
 
 pub fn init(options: Options) !Self {
     const gpa = options.gpa;
@@ -155,6 +152,8 @@ pub fn init(options: Options) !Self {
     });
     errdefer black_texture.deinit(device);
 
+    const black_color = math.packUnorm4x8([4]f32{ 0.2, 0.2, 0.2, 1 });
+
     var checker_texture: Image = try .init(Image.Options{
         .sampler = .nearest,
         .device = device,
@@ -177,8 +176,6 @@ pub fn init(options: Options) !Self {
     });
     errdefer writer.deinit(gpa, device);
 
-    const black_color = math.packUnorm4x8([4]f32{ 0, 0, 0, 0 });
-
     const magenta_color = math.packUnorm4x8([4]f32{ 1, 0, 1, 1 });
     var checker_pixels: [16 * 16]u32 = undefined;
     for (0..16) |x| {
@@ -197,122 +194,13 @@ pub fn init(options: Options) !Self {
     try writer.flush(device);
     writer.deinit(gpa, device);
 
-    const textures = try gpa.dupe(Image, &.{ white_texture, grey_texture, black_texture, checker_texture });
-    errdefer gpa.free(textures);
-
-    const total_frames = swapchain.images.len;
-
-    var descriptor_allocator: DescriptorAllocator = try .init(.{
-        .device = device,
-        .max_sets = 1000,
-        .pool_sizes = &.{
-            .{
-                .type = .storage_image,
-                .descriptor_count = 1000,
-            },
-            .{
-                .type = .combined_image_sampler,
-                .descriptor_count = 1000,
-            },
-            .{
-                .type = .storage_buffer,
-                .descriptor_count = 1000,
-            },
-        },
-        .flags = .{ .update_after_bind = true },
+    const textures = try gpa.dupe(Image, &.{
+        white_texture,
+        grey_texture,
+        black_texture,
+        checker_texture,
     });
-    errdefer descriptor_allocator.deinit(device);
-
-    var frames = try gpa.alloc(Frame, total_frames);
-    errdefer gpa.free(frames);
-
-    const scene_layout: vk.DescriptorSetLayout = try device.proxy.createDescriptorSetLayout(&.{
-        .binding_count = 2,
-        .p_bindings = &.{
-            .{
-                .descriptor_type = .storage_buffer,
-                .descriptor_count = 1,
-                .binding = 0,
-                .stage_flags = .{ .vertex = true },
-            },
-            .{
-                .descriptor_type = .combined_image_sampler,
-                .descriptor_count = @intCast(textures.len),
-                .binding = 1,
-                .stage_flags = .{ .fragment = true },
-            },
-        },
-        .p_next = @ptrCast(&vk.DescriptorSetLayoutBindingFlagsCreateInfoEXT{
-            .binding_count = 2,
-            .p_binding_flags = &.{
-                .{},
-                .{ .variable_descriptor_count = true },
-            },
-        }),
-        .flags = .{ .update_after_bind_pool = true },
-    }, null);
-    errdefer device.proxy.destroyDescriptorSetLayout(scene_layout, null);
-
-    for (0..total_frames) |i| {
-        const descriptor = try descriptor_allocator.alloc(.{
-            .variable_count = &[_]u32{@intCast(textures.len)},
-            .layout = scene_layout,
-            .device = device,
-        });
-        frames[i] = try .init(.{
-            .instance = instance,
-            .device = device,
-            .buffer_size = @sizeOf(SceneData),
-            .descriptor = descriptor,
-        });
-
-        const image_info = blk: {
-            const images = try gpa.alloc(vk.DescriptorImageInfo, textures.len);
-
-            for (textures, 0..) |texture, j| {
-                images[j] = .{
-                    .image_layout = .shader_read_only_optimal,
-                    .image_view = texture.view,
-                    .sampler = texture.sampler.?,
-                };
-            }
-
-            break :blk images;
-        };
-
-        defer gpa.free(image_info);
-
-        device.proxy.updateDescriptorSets(&.{
-            .{
-                .descriptor_type = .storage_buffer,
-                .descriptor_count = 1,
-                .dst_array_element = 0,
-                .dst_binding = 0,
-                .dst_set = descriptor,
-                .p_buffer_info = &.{
-                    .{
-                        .offset = 0,
-                        .range = frames[i].buffer.memory.size,
-                        .buffer = frames[i].buffer.handle,
-                    },
-                },
-            },
-            .{
-                .descriptor_type = .combined_image_sampler,
-                .descriptor_count = @intCast(textures.len),
-                .dst_array_element = 0,
-                .dst_binding = 1,
-                .dst_set = descriptor,
-                .p_image_info = @ptrCast(image_info),
-            },
-        }, null);
-    }
-
-    errdefer {
-        for (frames) |*frame| {
-            frame.deinit(device);
-        }
-    }
+    errdefer gpa.free(textures);
 
     const resolution = options.resolution orelse options.actual_extent;
 
@@ -349,99 +237,172 @@ pub fn init(options: Options) !Self {
     });
     errdefer depth_image.deinit(device);
 
-    const image_descriptor_layout = try device.proxy.createDescriptorSetLayout(&.{
-        .binding_count = 1,
+    const total_frames = swapchain.images.len;
+
+    var descriptor_allocator: DescriptorAllocator = try .init(.{
+        .device = device,
+        .max_sets = 1000,
+        .pool_sizes = &.{
+            .{
+                .type = .storage_image,
+                .descriptor_count = 1000,
+            },
+            .{
+                .type = .combined_image_sampler,
+                .descriptor_count = 1000,
+            },
+            .{
+                .type = .storage_buffer,
+                .descriptor_count = 1000,
+            },
+        },
+        .flags = .{ .update_after_bind = true },
+    });
+    errdefer descriptor_allocator.deinit(device);
+
+    var frames = try gpa.alloc(Frame, total_frames);
+    errdefer gpa.free(frames);
+
+    const mesh_layout: vk.DescriptorSetLayout =
+        try device.proxy.createDescriptorSetLayout(&.{
+            .binding_count = 2,
+            .p_bindings = &.{
+                .{
+                    .descriptor_type = .storage_buffer,
+                    .descriptor_count = 1,
+                    .binding = 0,
+                    .stage_flags = .{ .vertex = true, .fragment = true },
+                },
+                .{
+                    .descriptor_type = .combined_image_sampler,
+                    .descriptor_count = @intCast(textures.len),
+                    .binding = 1,
+                    .stage_flags = .{ .fragment = true },
+                },
+            },
+            .p_next = @ptrCast(&vk.DescriptorSetLayoutBindingFlagsCreateInfoEXT{
+                .binding_count = 2,
+                .p_binding_flags = &.{
+                    .{},
+                    .{ .variable_descriptor_count = true },
+                },
+            }),
+            .flags = .{ .update_after_bind_pool = true },
+        }, null);
+    errdefer device.proxy.destroyDescriptorSetLayout(mesh_layout, null);
+
+    const effect_layout = try device.proxy.createDescriptorSetLayout(&.{
+        .binding_count = 2,
         .p_bindings = &.{
+            .{
+                .descriptor_type = .storage_buffer,
+                .descriptor_count = 1,
+                .binding = 0,
+                .stage_flags = .{ .compute = true },
+            },
             .{
                 .descriptor_type = .storage_image,
                 .descriptor_count = 1,
-                .binding = 0,
-                .stage_flags = .{
-                    .compute = true,
-                },
+                .binding = 1,
+                .stage_flags = .{ .compute = true },
             },
         },
     }, null);
-    errdefer device.proxy.destroyDescriptorSetLayout(image_descriptor_layout, null);
+    errdefer device.proxy.destroyDescriptorSetLayout(effect_layout, null);
 
-    const image_descriptor = try descriptor_allocator.alloc(.{
-        .device = device,
-        .layout = image_descriptor_layout,
-    });
-    image.writeTo(.{
-        .descriptor = image_descriptor,
-        .image_layout = .general,
-        .binding = 0,
-        .descriptor_type = .storage_image,
-        .device = device,
-    });
+    for (0..total_frames) |i| {
+        const mesh_descriptor = try descriptor_allocator.alloc(.{
+            .variable_count = &[_]u32{@intCast(textures.len)},
+            .layout = mesh_layout,
+            .device = device,
+        });
 
-    const effects = try gpa.alloc(Effect, 3);
-    errdefer gpa.free(effects);
-    @memcpy(effects, &[_]Effect{
-        .{
-            .name = "gradient_grid",
-            .pipeline = try .init(.{
-                .device = device,
-                .properties = .{
-                    .compute = .{ .shader = @ptrCast(&gradient_grid) },
-                },
-                .layouts = &.{image_descriptor_layout},
-                .push_constants = &.{
+        const effect_descriptor = try descriptor_allocator.alloc(.{
+            .device = device,
+            .layout = effect_layout,
+        });
+
+        frames[i] = try .init(.{
+            .instance = instance,
+            .device = device,
+            .buffer_size = @sizeOf(SceneData),
+            .mesh_descriptor = mesh_descriptor,
+            .effect_descriptor = effect_descriptor,
+        });
+
+        const image_info = blk: {
+            const images = try gpa.alloc(vk.DescriptorImageInfo, textures.len);
+
+            for (textures, 0..) |texture, j| {
+                images[j] = .{
+                    .image_layout = .shader_read_only_optimal,
+                    .image_view = texture.view,
+                    .sampler = texture.sampler.?,
+                };
+            }
+
+            break :blk images;
+        };
+
+        defer gpa.free(image_info);
+
+        device.proxy.updateDescriptorSets(&.{
+            .{
+                .descriptor_type = .storage_buffer,
+                .descriptor_count = 1,
+                .dst_array_element = 0,
+                .dst_binding = 0,
+                .dst_set = mesh_descriptor,
+                .p_buffer_info = &.{
                     .{
-                        .stage_flags = .{ .compute = true },
                         .offset = 0,
-                        .size = @sizeOf(PushConstants),
+                        .range = frames[i].buffer.memory.size,
+                        .buffer = frames[i].buffer.handle,
                     },
                 },
-            }),
-            .data = .{},
-        },
-        .{
-            .name = "gradient",
-            .pipeline = try .init(.{
-                .device = device,
-                .properties = .{
-                    .compute = .{ .shader = @ptrCast(&gradient_color) },
-                },
-                .layouts = &.{image_descriptor_layout},
-                .push_constants = &.{
-                    .{
-                        .stage_flags = .{ .compute = true },
-                        .offset = 0,
-                        .size = @sizeOf(PushConstants),
-                    },
-                },
-            }),
-            .data = .{
-                .data1 = .{ 1, 0, 0, 1 },
-                .data2 = .{ 0, 0, 1, 1 },
             },
-        },
-        .{
-            .name = "sky",
-            .pipeline = try .init(.{
-                .device = device,
-                .properties = .{
-                    .compute = .{ .shader = @ptrCast(&sky) },
-                },
-                .layouts = &.{image_descriptor_layout},
-                .push_constants = &.{
+            .{
+                .descriptor_type = .combined_image_sampler,
+                .descriptor_count = @intCast(textures.len),
+                .dst_array_element = 0,
+                .dst_binding = 1,
+                .dst_set = mesh_descriptor,
+                .p_image_info = @ptrCast(image_info),
+            },
+            .{
+                .descriptor_type = .storage_buffer,
+                .descriptor_count = 1,
+                .dst_array_element = 0,
+                .dst_binding = 0,
+                .dst_set = effect_descriptor,
+                .p_buffer_info = &.{
                     .{
-                        .stage_flags = .{ .compute = true },
                         .offset = 0,
-                        .size = @sizeOf(PushConstants),
+                        .range = frames[i].buffer.memory.size,
+                        .buffer = frames[i].buffer.handle,
                     },
                 },
-            }),
-            .data = .{
-                .data1 = .{ 0.1, 0.2, 0.4, 0.97 },
             },
-        },
-    });
+            .{
+                .descriptor_type = .storage_image,
+                .descriptor_count = 1,
+                .dst_array_element = 0,
+                .dst_binding = 1,
+                .dst_set = effect_descriptor,
+                .p_image_info = &.{
+                    vk.DescriptorImageInfo{
+                        .image_layout = .general,
+                        .image_view = image.view,
+                        .sampler = .null,
+                    },
+                },
+            },
+        }, null);
+    }
+
     errdefer {
-        for (effects) |*effect| {
-            effect.pipeline.deinit(device);
+        for (frames) |*frame| {
+            frame.deinit(device);
         }
     }
 
@@ -462,41 +423,120 @@ pub fn init(options: Options) !Self {
     errdefer {
         for (meshes) |*asset| {
             asset.deinit(gpa, device);
-        }
+        } else gpa.free(meshes);
     }
 
-    var mesh_pipeline: Pipeline = try .init(.{
-        .device = device,
-        .properties = .{
-            .graphics = .{
-                .fragment_shader = @ptrCast(&texture_mesh_frag),
-                .vertex_shader = @ptrCast(&texture_mesh_vert),
-                .color_attachment_format = image.format,
-                .depth_attachment_format = depth_image.format,
-                .depth_testing_enabled = true,
-                .blend_kind = .none,
+    const pipelines = try gpa.dupe(Pipeline, &.{
+        // effects
+        // gradient_grid
+        try .init(.{
+            .device = device,
+            .properties = .{
+                .compute = .{ .shader = @ptrCast(&gradient_grid) },
             },
-        },
-        .layouts = &.{scene_layout},
+            .layouts = &.{effect_layout},
+        }),
+        // gradient_color
+        try .init(.{
+            .device = device,
+            .properties = .{
+                .compute = .{ .shader = @ptrCast(&gradient_color) },
+            },
+            .layouts = &.{effect_layout},
+        }),
+        // sky
+        try .init(.{
+            .device = device,
+            .properties = .{
+                .compute = .{ .shader = @ptrCast(&sky) },
+            },
+            .layouts = &.{effect_layout},
+        }),
+        // materials
+        // opaque
+        try .init(.{
+            .device = device,
+            .properties = .{
+                .graphics = .{
+                    .fragment_shader = @ptrCast(&mesh_frag),
+                    .vertex_shader = @ptrCast(&mesh_vert),
+                    .color_attachment_format = image.format,
+                    .depth_attachment_format = depth_image.format,
+                    .depth_testing_enabled = true,
+                    .blend_kind = .none,
+                },
+            },
+            .layouts = &.{mesh_layout},
+        }),
+        // transparent
+        try .init(.{
+            .device = device,
+            .properties = .{
+                .graphics = .{
+                    .fragment_shader = @ptrCast(&mesh_frag),
+                    .vertex_shader = @ptrCast(&mesh_vert),
+                    .color_attachment_format = image.format,
+                    .depth_attachment_format = depth_image.format,
+                    .depth_testing_enabled = false,
+                    .blend_kind = .additive,
+                },
+            },
+            .layouts = &.{mesh_layout},
+        }),
     });
-    errdefer mesh_pipeline.deinit(device);
+    errdefer {
+        for (pipelines) |*pipeline| {
+            pipeline.deinit(device);
+        } else gpa.free(pipelines);
+    }
+
+    var data_buffer: Buffer = try .init(.{
+        .device = device,
+        .instance = instance,
+        .memory = .{ .host_visible = true, .host_coherent = true },
+        .usage = .{ .storage_buffer = true, .shader_device_address = true },
+        .size = @sizeOf(Data) * pipelines.len,
+    });
+    errdefer data_buffer.deinit(device);
 
     return .{
         .device = device,
         .frames = frames,
-        .effects = effects,
-        .image_layout = image_descriptor_layout,
+        .effect_layout = effect_layout,
         .descriptor_allocator = descriptor_allocator,
         .swapchain = swapchain,
         .instance = instance,
         .image = image,
         .depth_image = depth_image,
-        .image_descriptor = image_descriptor,
         .ui = ui,
-        .mesh_pipeline = mesh_pipeline,
         .meshes = meshes,
-        .scene_layout = scene_layout,
+        .mesh_layout = mesh_layout,
         .textures = textures,
+        .pipelines = pipelines,
+        .data = &.{
+            // effects
+            // gradient_grid
+            .{},
+            // gradient_color
+            .{
+                .data1 = .{ 1, 0, 0, 1 },
+                .data2 = .{ 0, 0, 1, 1 },
+            },
+            // sky
+            .{
+                .data1 = .{ 0.1, 0.2, 0.4, 0.97 },
+            },
+            // materials
+            .{
+                .data1 = .{ 1, 1, 1, 1 },
+                .data2 = .{ 1, 0.5, 0, 0 },
+            },
+            .{
+                .data1 = .{ 1, 1, 1, 1 },
+                .data2 = .{ 1, 0.5, 0, 0 },
+            },
+        },
+        .data_buffer = data_buffer,
     };
 }
 
@@ -511,60 +551,31 @@ pub fn deinit(self: *Self, gpa: std.mem.Allocator) !void {
 
     self.swapchain.deinit(gpa, self.device);
     self.descriptor_allocator.deinit(self.device);
-    self.device.proxy.destroyDescriptorSetLayout(self.image_layout, null);
-    self.device.proxy.destroyDescriptorSetLayout(self.scene_layout, null);
+    self.device.proxy.destroyDescriptorSetLayout(self.effect_layout, null);
+    self.device.proxy.destroyDescriptorSetLayout(self.mesh_layout, null);
     self.ui.deinit(self.device);
     self.image.deinit(self.device);
     self.depth_image.deinit(self.device);
-    for (self.effects) |*effect| {
-        effect.pipeline.deinit(self.device);
-    } else gpa.free(self.effects);
-    self.mesh_pipeline.deinit(self.device);
     for (self.meshes) |*asset| {
         asset.deinit(gpa, self.device);
     } else gpa.free(self.meshes);
     for (self.textures) |*texture| {
         texture.deinit(self.device);
     } else gpa.free(self.textures);
+    for (self.pipelines) |*pipeline| {
+        pipeline.deinit(self.device);
+    } else gpa.free(self.pipelines);
+    self.data_buffer.deinit(self.device);
     self.device.deinit(gpa);
     self.instance.deinit(gpa);
     self.* = undefined;
 }
 
 pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
-    var selected_effect = &self.effects[@intCast(self.selected_effect)];
-    const text = try std.mem.concat(gpa, u8, &.{
-        "Selected effect: ",
-        selected_effect.name,
-    });
-    defer gpa.free(text);
-    Ui.render(&.{
-        .text(text),
-        .sliderFloat(
-            "Render Scale",
-            &self.render_scale,
-            0.3,
-            1,
-        ),
-        .sliderInt(
-            "Effect index",
-            &self.selected_effect,
-            0,
-            @intCast(self.effects.len - 1),
-        ),
-        .sliderInt(
-            "Texture index",
-            &self.selected_texture,
-            0,
-            @intCast(self.textures.len - 1),
-        ),
-        .inputFloat4("data1", &selected_effect.data.data1),
-        .inputFloat4("data2", &selected_effect.data.data2),
-        .inputFloat4("data3", &selected_effect.data.data3),
-        .inputFloat4("data4", &selected_effect.data.data4),
-    });
+    _ = gpa;
+    self.drawUi();
 
-    const frame = self.frames[self.current_frame % self.frames.len];
+    var frame = self.frames[self.current_frame % self.frames.len];
     try frame.wait(self.device);
 
     const res = try self.device.proxy.acquireNextImageKHR(
@@ -584,37 +595,9 @@ pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
             self.render_scale,
     );
 
-    if (frame.buffer.memory.mapped) |mapped| {
-        const model = math.identity();
-        const view = math.lookAtRh(
-            .{ 0, 0, 5, 1 },
-            .{ 0, 0, 0, 1 },
-            .{ 0, 1, 0, 0 },
-        );
-        var projection = math.perspectiveFovRh(
-            std.math.degreesToRadians(70),
-            @as(f32, @floatFromInt(self.extent.width)) /
-                @as(f32, @floatFromInt(self.extent.height)),
-            10000,
-            0.1,
-        );
-        projection[1][1] *= -1;
-        const world_matrix = math.mul(math.mul(model, view), projection);
-
-        const scene_data: SceneData = .{
-            .world_matrix = .{
-                world_matrix[0],
-                world_matrix[1],
-                world_matrix[2],
-                world_matrix[3],
-            },
-            .texture_index = @intCast(self.selected_texture),
-            .vertex_buffer = self.meshes[2].mesh.vertex_buffer.getDeviceAddress(self.device),
-        };
-        @memcpy(@as([*]SceneData, @ptrCast(@alignCast(mapped))), &[_]SceneData{scene_data});
-    }
-
     const image_index = res.image_index;
+
+    try self.bindData(&frame);
 
     {
         try frame.begin();
@@ -626,7 +609,7 @@ pub fn draw(self: *Self, gpa: std.mem.Allocator) !void {
             self.device.graphics_queue.family,
         );
 
-        self.drawBackground(frame, selected_effect);
+        self.drawBackground(frame);
 
         self.image.transition(
             frame.proxy,
@@ -713,21 +696,105 @@ pub fn resize(self: *Self, gpa: std.mem.Allocator, extent: vk.Extent2D) !void {
     });
 }
 
-fn drawBackground(self: *Self, frame: Frame, selected_effect: *const Effect) void {
-    frame.proxy.bindPipeline(.compute, selected_effect.pipeline.handle);
+fn drawUi(self: *Self) void {
+    const selected_effect = &self.data[@intCast(self.selected_effect)];
+    Ui.render(&.{
+        .sliderFloat(
+            "Render Scale",
+            &self.render_scale,
+            0.3,
+            1,
+        ),
+        .sliderInt(
+            "Effect index",
+            &self.selected_effect,
+            0,
+            @intCast(self.effects_count - 1),
+        ),
+        .sliderInt(
+            "Mesh index",
+            &self.selected_mesh,
+            0,
+            @intCast(self.meshes.len - 1),
+        ),
+        .sliderInt(
+            "Material index",
+            &self.selected_material,
+            0,
+            @intCast(self.data.len - self.effects_count - 1),
+        ),
+        .sliderInt(
+            "Texture index",
+            &self.selected_texture,
+            0,
+            @intCast(self.textures.len - 1),
+        ),
+        .inputFloat4("data1", &selected_effect.data1),
+        .inputFloat4("data2", &selected_effect.data2),
+        .inputFloat4("data3", &selected_effect.data3),
+        .inputFloat4("data4", &selected_effect.data4),
+    });
+}
+
+fn bindData(self: *Self, frame: *Frame) !void {
+    try self.data_buffer.memory.memcpy(Data, .{
+        .device = self.device,
+        .value = self.data,
+    });
+    try frame.buffer.memory.memcpy(SceneData, .{
+        .device = self.device,
+        .value = &.{
+            blk: {
+                const selected_mesh = self.meshes[@intCast(self.selected_mesh)];
+
+                const model = math.identity();
+                const view = math.lookAtRh(
+                    .{ 0, 0, 5, 1 },
+                    .{ 0, 0, 0, 1 },
+                    .{ 0, 1, 0, 0 },
+                );
+                var projection = math.perspectiveFovRh(
+                    std.math.degreesToRadians(70),
+                    @as(f32, @floatFromInt(self.extent.width)) /
+                        @as(f32, @floatFromInt(self.extent.height)),
+                    10000,
+                    0.1,
+                );
+                projection[1][1] *= -1;
+                const world_matrix = math.mul(math.mul(model, view), projection);
+
+                break :blk .{
+                    .world_matrix = world_matrix[0] ++
+                        world_matrix[1] ++
+                        world_matrix[2] ++
+                        world_matrix[3],
+                    .ambient_color = @splat(0.1),
+                    .sunlight_color = @splat(1),
+                    .sunlight_direction = .{ 0, 1, 0.5, 1 },
+                    .texture_index = @intCast(self.selected_texture),
+                    .effect_index = @intCast(self.selected_effect),
+                    .material_index = @intCast(self.selected_material),
+                    .material_offset = self.effects_count,
+                    .data_buffer = self.data_buffer.getDeviceAddress(self.device),
+                    .vertex_buffer = selected_mesh.mesh.vertex_buffer.getDeviceAddress(
+                        self.device,
+                    ),
+                };
+            },
+        },
+    });
+}
+
+fn drawBackground(self: *Self, frame: Frame) void {
+    const selected_effect = self.pipelines[@intCast(self.selected_effect)];
+
+    frame.proxy.bindPipeline(.compute, selected_effect.handle);
     frame.proxy.bindDescriptorSets(
         .compute,
-        selected_effect.pipeline.layout,
+        selected_effect.layout,
         0,
-        &.{self.image_descriptor},
+        &.{frame.effect_descriptor},
         null,
-    );
-    frame.proxy.pushConstants(
-        selected_effect.pipeline.layout,
-        .{ .compute = true },
-        0,
-        @sizeOf(PushConstants),
-        &selected_effect.data,
     );
     frame.proxy.dispatch(
         @ceil(@as(f32, @floatFromInt(self.extent.width)) / 16.0),
@@ -737,6 +804,8 @@ fn drawBackground(self: *Self, frame: Frame, selected_effect: *const Effect) voi
 }
 
 fn drawGeometry(self: *Self, frame: Frame) void {
+    const selected_material = self.pipelines[@intCast(self.selected_material + @as(i32, @intCast(self.effects_count)))];
+    const selected_mesh = self.meshes[@intCast(self.selected_mesh)];
     frame.proxy.beginRendering(&.{
         .view_mask = 0,
         .color_attachment_count = 1,
@@ -778,13 +847,13 @@ fn drawGeometry(self: *Self, frame: Frame) void {
 
     frame.proxy.bindDescriptorSets(
         .graphics,
-        self.mesh_pipeline.layout,
+        selected_material.layout,
         0,
-        &.{frame.descriptor},
+        &.{frame.mesh_descriptor},
         null,
     );
 
-    frame.proxy.bindPipeline(.graphics, self.mesh_pipeline.handle);
+    frame.proxy.bindPipeline(.graphics, selected_material.handle);
 
     frame.proxy.setViewport(0, &.{
         .{
@@ -804,12 +873,12 @@ fn drawGeometry(self: *Self, frame: Frame) void {
         },
     });
 
-    frame.proxy.bindIndexBuffer(self.meshes[2].mesh.index_buffer.handle, 0, .uint32);
+    frame.proxy.bindIndexBuffer(selected_mesh.mesh.index_buffer.handle, 0, .uint32);
 
     frame.proxy.drawIndexed(
-        self.meshes[2].surfaces[0].count,
+        selected_mesh.surfaces[0].count,
         1,
-        self.meshes[2].surfaces[0].start_index,
+        selected_mesh.surfaces[0].start_index,
         0,
         0,
     );

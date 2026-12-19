@@ -56,6 +56,22 @@ pub fn map(self: *Self, device: Device) !*anyopaque {
     };
 }
 
+pub fn CopyOptions(comptime T: type) type {
+    return struct {
+        device: Device,
+        offset: usize = 0,
+        value: []const T,
+    };
+}
+
+pub fn memcpy(self: *Self, comptime T: type, options: CopyOptions(T)) !void {
+    const ptr: [*]volatile T = @ptrCast(@alignCast(try self.map(options.device)));
+
+    const buffer = ptr[0..self.size];
+
+    @memcpy(buffer[options.offset..][0..options.value.len], options.value);
+}
+
 pub fn deinit(self: *Self, device: Device) void {
     device.proxy.freeMemory(self.handle, null);
     self.* = undefined;

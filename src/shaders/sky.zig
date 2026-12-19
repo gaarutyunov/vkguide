@@ -3,7 +3,8 @@
 const std = @import("std");
 const spirv = std.spirv;
 const glsl = spirv.glsl;
-const PushConstants = @import("types").PushConstants;
+const types = @import("types");
+const helpers = @import("helpers.zig");
 
 const Image = @SpirvType(.{
     .image = .{
@@ -17,13 +18,14 @@ const Image = @SpirvType(.{
     },
 });
 
-const image = @extern(*addrspace(.constant) const Image, .{
-    .name = "image",
-    .decoration = .{ .descriptor = .{ .binding = 0, .set = 0 } },
+const data = @extern(*addrspace(.storage_buffer) const types.SceneData, .{
+    .name = "scene_data",
+    .decoration = .{ .descriptor = .{ .set = 0, .binding = 0 } },
 });
 
-const constants = @extern(*addrspace(.push_constant) const PushConstants, .{
-    .name = "push_constants",
+const image = @extern(*addrspace(.constant) const Image, .{
+    .name = "image",
+    .decoration = .{ .descriptor = .{ .binding = 1, .set = 0 } },
 });
 
 const Vec2u32 = @Vector(2, u32);
@@ -65,10 +67,17 @@ fn stableStartField(sample_pos: Vec2f32, threshold: f32) f32 {
 }
 
 fn calcColor(coord: Vec2f32, image_size: Vec2f32) Vec4f32 {
-    const xyz: Vec3f32 = @shuffle(f32, constants.data1, undefined, .{ 0, 1, 2 });
+    const effect = helpers.getItem(
+        data,
+        "data_buffer",
+        "effect_index",
+        "",
+        types.Data,
+    );
+    const xyz: Vec3f32 = @shuffle(f32, effect.data1, undefined, .{ 0, 1, 2 });
     var color = xyz * @as(Vec3f32, @splat(coord[1])) /
         @as(Vec3f32, @splat(image_size[1]));
-    const threshold = constants.data1[3];
+    const threshold = effect.data1[3];
 
     const x_rate = 0.2;
     const y_rate = -0.06;

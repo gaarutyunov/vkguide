@@ -1,7 +1,8 @@
 const config = @import("config");
 const std = @import("std");
 const types = @import("types");
-const Vertex = types.Vertex;
+const math = @import("math");
+const helpers = @import("helpers.zig");
 const spirv = std.spirv;
 const glsl = spirv.glsl;
 
@@ -45,7 +46,8 @@ const Vec3 = @Vector(3, f32);
 const Vec4 = @Vector(4, f32);
 
 const uv = param("uv", Vec2, 0, false);
-const texture_index = param("texture_index", u32, 1, true);
+const color = param("color", Vec3, 1, false);
+const normal = param("normal", Vec3, 2, false);
 
 const data = @extern(*addrspace(.storage_buffer) const types.SceneData, .{
     .name = "scene_data",
@@ -62,17 +64,34 @@ fn mulMat4Vec4(m: types.Mat4, v: Vec4) Vec4 {
 }
 
 fn vertex() callconv(.spirv_vertex) void {
-    const addr = data.vertex_buffer +
-        @as(u64, spirv.vertex_index) * @sizeOf(Vertex);
-    const vptr: *addrspace(.physical_storage_buffer) const Vertex =
-        @ptrFromInt(addr);
-    const v = vptr.*;
-    spirv.position_out.* = mulMat4Vec4(
-        data.world_matrix,
+    const v = blk: {
+        const addr = data.vertex_buffer +
+            @as(u64, spirv.vertex_index) * @sizeOf(types.Vertex);
+        const ptr: *addrspace(.physical_storage_buffer) const types.Vertex =
+            @ptrFromInt(addr);
+
+        break :blk ptr.*;
+    };
+    const material = helpers.getItem(
+        data,
+        "data_buffer",
+        "material_index",
+        "material_offset",
+        types.Data,
+    );
+    const world_matrix = math.matFromArr(data.world_matrix);
+    spirv.position_out.* = math.mul(
         @shuffle(f32, v.position, Vec1{1}, .{ 0, 1, 2, ~@as(i32, 0) }),
+        world_matrix,
     );
     uv.* = .{ v.uvx, v.uvy };
-    texture_index.* = data.texture_index;
+    color.* = @shuffle(
+        f32,
+        @as(Vec4, material.data1),
+        undefined,
+        .{ 0, 1, 2 },
+    );
+    normal.* = v.normal;
 }
 
 const Image = @SpirvType(.{ .image = .{
@@ -100,5 +119,17 @@ const f_color = @extern(*addrspace(.output) Vec4, .{
 });
 
 fn fragment() callconv(.{ .spirv_fragment = .{} }) void {
-    f_color.* = spirv.image.sample(&textures[texture_index.*], uv.*);
+    const light_value: f32 = @max(
+        math.dot3(
+            math.loadArr3(normal.*),
+            data.sunlight_direction,
+        )[0],
+        0.1,
+    );
+    const tex_color = spirv.image.sample(&textures[data.texture_index], uv.*);
+    const color_ = color.* * @shuffle(f32, tex_color, undefined, .{ 0, 1, 2 });
+    const ambient = color_ * @shuffle(f32, data.ambient_color, undefined, .{ 0, 1, 2 });
+
+    const result = color_ * @as(Vec3, @splat(light_value)) * @as(Vec3, @splat(data.sunlight_color[3])) + ambient;
+    f_color.* = @shuffle(f32, result, Vec1{1}, .{ 0, 1, 2, ~@as(i32, 0) });
 }

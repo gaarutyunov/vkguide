@@ -1,6 +1,7 @@
 const std = @import("std");
 const spirv = std.spirv;
-const PushConstants = @import("types").PushConstants;
+const types = @import("types");
+const helpers = @import("helpers.zig");
 
 const Image = @SpirvType(.{
     .image = .{
@@ -14,13 +15,14 @@ const Image = @SpirvType(.{
     },
 });
 
-const image = @extern(*addrspace(.constant) const Image, .{
-    .name = "image",
-    .decoration = .{ .descriptor = .{ .binding = 0, .set = 0 } },
+const data = @extern(*addrspace(.storage_buffer) const types.SceneData, .{
+    .name = "scene_data",
+    .decoration = .{ .descriptor = .{ .set = 0, .binding = 0 } },
 });
 
-const constants = @extern(*addrspace(.push_constant) const PushConstants, .{
-    .name = "push_constants",
+const image = @extern(*addrspace(.constant) const Image, .{
+    .name = "image",
+    .decoration = .{ .descriptor = .{ .binding = 1, .set = 0 } },
 });
 
 const Vec2u32 = @Vector(2, u32);
@@ -35,9 +37,16 @@ export fn main() callconv(.{ .spirv_kernel = .{ .x = 16, .y = 16, .z = 1 } }) vo
         Vec2u32{ 0, 1 },
     );
     const image_size: Vec2u32 = @call(.always_inline, spirv.image.querySize, .{image});
+    const effect = helpers.getItem(
+        data,
+        "data_buffer",
+        "effect_index",
+        "",
+        types.Data,
+    );
 
-    const top_color: Vec4f32 = constants.data1;
-    const bottom_color: Vec4f32 = constants.data2;
+    const top_color: Vec4f32 = effect.data1;
+    const bottom_color: Vec4f32 = effect.data2;
 
     if (@reduce(.And, texel_coord < image_size)) {
         const blend: f32 = @as(f32, @floatFromInt(texel_coord[1])) /

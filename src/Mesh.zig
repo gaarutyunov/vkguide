@@ -4,7 +4,7 @@ const c = @import("c");
 const Buffer = @import("Buffer.zig");
 const Device = @import("Device.zig");
 const Instance = @import("Instance.zig");
-const math = @import("math.zig");
+const math = @import("math");
 
 const Mesh = @This();
 
@@ -125,7 +125,6 @@ const LoadOptions = struct {
     size: usize = 64,
     device: Device,
     instance: Instance,
-    comptime override_colors: bool = true,
 };
 
 pub fn loadGltf(data: []const u8, options: LoadOptions) ![]Asset {
@@ -240,14 +239,6 @@ pub fn loadGltf(data: []const u8, options: LoadOptions) ![]Asset {
                         },
                         _ => {},
                     }
-                }
-            }
-        }
-
-        if (options.override_colors) {
-            for (vertices.items) |*vertex| {
-                inline for (0..3) |j| {
-                    vertex.color[j] = vertex.normal[j];
                 }
             }
         }

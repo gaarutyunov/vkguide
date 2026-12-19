@@ -15,7 +15,7 @@ const Image = @SpirvType(.{
 
 const image = @extern(*addrspace(.constant) const Image, .{
     .name = "image",
-    .decoration = .{ .descriptor = .{ .binding = 0, .set = 0 } },
+    .decoration = .{ .descriptor = .{ .binding = 1, .set = 0 } },
 });
 
 const Vec2u32 = @Vector(2, u32);

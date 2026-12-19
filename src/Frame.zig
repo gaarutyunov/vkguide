@@ -8,7 +8,8 @@ const Self = @This();
 pub const Options = struct {
     instance: Instance,
     device: Device,
-    descriptor: vk.DescriptorSet,
+    mesh_descriptor: vk.DescriptorSet,
+    effect_descriptor: vk.DescriptorSet,
     buffer_size: usize,
 };
 
@@ -18,7 +19,8 @@ buffer: Buffer,
 swapchain_semaphor: vk.Semaphore,
 render_semaphor: vk.Semaphore,
 render_fence: vk.Fence,
-descriptor: vk.DescriptorSet,
+mesh_descriptor: vk.DescriptorSet,
+effect_descriptor: vk.DescriptorSet,
 
 pub fn init(options: Options) !Self {
     const device = options.device;
@@ -66,7 +68,10 @@ pub fn init(options: Options) !Self {
         .instance = options.instance,
         .device = options.device,
         .memory = .{ .host_visible = true, .host_coherent = true },
-        .usage = .{ .storage_buffer = true },
+        .usage = .{
+            .storage_buffer = true,
+            .shader_device_address = true,
+        },
         .size = options.buffer_size,
     });
     errdefer buffer.deinit(device);
@@ -80,7 +85,8 @@ pub fn init(options: Options) !Self {
         .swapchain_semaphor = swapchain_semaphore,
         .render_semaphor = render_semaphore,
         .buffer = buffer,
-        .descriptor = options.descriptor,
+        .mesh_descriptor = options.mesh_descriptor,
+        .effect_descriptor = options.effect_descriptor,
     };
 }
 
